@@ -1,4 +1,6 @@
 """Tests for check_repo.py. Run: python3 -I -m unittest discover -s scripts -p 'test_*.py'"""
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -115,8 +117,10 @@ class CheckRepoTest(unittest.TestCase):
         self.assertIsNone(parse_frontmatter("---\na: b\n"))
 
     def test_main_exit_codes(self):
-        self.assertEqual(main(["--root", str(make_repo({}))]), 0)
-        self.assertEqual(main(["--root", str(make_repo({"agents/dev.md": "x"}))]), 1)
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            self.assertEqual(main(["--root", str(make_repo({}))]), 0)
+            self.assertEqual(main(["--root", str(make_repo({"agents/dev.md": "x"}))]), 1)
+        self.assertIn("NO_FRONTMATTER", buf.getvalue())
 
 
 if __name__ == "__main__":
