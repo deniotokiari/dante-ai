@@ -79,7 +79,9 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
    - both taken from the intake text, never invented;
    - the redactions and hidden text (kinds and counts);
    - `Author write access`: `n/a (local)` for text intake, else from `gh api repos/{owner}/{repo}/collaborators/<login>/permission`;
-   - every assumption and every open question with its default.
+   - every assumption and every open question with its default. Each open question is also a `Q-n` row in
+     `status.md` (`from: orchestrator`, `to: human`, the default in `answer` as `default: <x>`, status `open`).
+     `/dante:approve` accepts the defaults: it sets those rows to `default-accepted`.
 6. Write `<dir>status.md` from `templates/status.md`: `pipeline: quick-fix`, a `reason`,
    `skipped: [po: quick-fix, ba: quick-fix, uiux: quick-fix, sa: quick-fix, reviewer: not in this build]`,
    `stage: awaiting-approval`, and one `runs` line (date, "plan").
@@ -101,12 +103,41 @@ If a question blocks the plan, stop before step 5 instead:
 | `needs-input` | no reply | re-post the open questions |
 | `awaiting-approval` | mode run, no reply | re-post the plan |
 | `awaiting-approval` | mode run, a reply | feedback: redact it, record it as a Deviations line "plan feedback", revise `plan.md` (and `intake.md` only by appending to Assumptions), commit, re-post the plan |
-| `awaiting-approval` | mode approve | **build** (see Build) |
+| `awaiting-approval` | mode approve | **build** (see Build, Start) |
+| `building` | mode run | resume: sync (Build, Start step 2), then the first unticked task (Walk tasks); all ticked → QA |
 | any other | mode approve | print the current stage; do nothing |
 
 ## Build
 
-Not in this build yet: stop with "build is not available in this build".
+### Start (on approve)
+
+1. Set `stage: building`; add a `runs` line ("build"); commit (`dante(<id>): approved`).
+2. **Sync:** `git merge --no-edit <default>` into `dante/<id>` (merge, never rebase). On a conflict outside
+   `<dir>`, dispatch DEV with the conflict list; if DEV doesn't return `done`, handle it as a role result (below).
+3. Go to **Walk tasks**.
+
+### Walk tasks
+
+Tasks come from `<dir>tasks.md` if it exists, else `plan.md` `## Tasks`. For each unticked task, in order:
+- `owner: dev` → dispatch the `dante:dev` subagent (Agent tool) with: run id, `<dir>`, the default branch,
+  the task ID, and the artifact paths (`project.md`, `plan.md`, `intake.md`, plus `requirements.md`/`tasks.md` if present).
+- `owner: devops` → stop as a `failed` result: "devops is not in this build".
+- Then read DEV's result (below). On `done`: check that the task is ticked, add `dev` to `roles_done` (once),
+  commit any status change, push if `origin` exists, and take the next task.
+
+When every task is ticked, go to **QA**.
+
+### Role results
+
+Read the **last** fenced block with info string `dante-result` in the subagent's final message. No such
+block → treat it as `failed` ("no result block").
+- `done` → next step.
+- `needs-input` → add its questions as `Q-n` rows (`from: <role>`, `to: human`), `stage: needs-input`, post
+  the batch ("answer with `/dante:run <id> \"<answers>\"`"), commit, end the run. The answer later resumes that role.
+
+### QA
+
+Not in this build yet: set nothing; stop with "QA is not available in this build; tasks are done".
 
 ## Ending every run
 
