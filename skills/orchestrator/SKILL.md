@@ -30,23 +30,32 @@ branch** (`git show <default>:CLAUDE.md`, between `<!-- dante:begin -->` and `<!
 
 ## Step 1: First step of every run (in this order; stop at the first failure)
 
-1. `git status --porcelain` is empty. Otherwise stop: "dante needs a clean work tree: commit or stash first." Change nothing.
-2. `git rev-parse --verify HEAD` succeeds. Otherwise stop: "dante needs an initial commit on the default branch." Create nothing.
+1. `git rev-parse --verify HEAD` succeeds. Otherwise stop: "dante needs an initial commit on the default branch." Create nothing.
+2. `git status --porcelain` is empty. Otherwise stop: "dante needs a clean work tree: commit or stash first." Change nothing.
 3. **Default branch:** `git symbolic-ref --short refs/remotes/origin/HEAD` with `origin/` stripped, else `main` if it exists, else `master`, else stop: "cannot find the default branch".
-4. **Parse the arguments** (from the command's `<dante-arguments>` block):
-   - mode **approve**: the argument is `<id>`.
+4. **Parse the arguments** (from the command's `<dante-arguments>` block). A run id is valid only if it
+   matches `^([0-9]+|local-[a-z0-9]+(-[a-z0-9]+)*)$`, and an issue number only if it matches `^[0-9]+$`. Only a
+   valid id or number may ever appear in a shell command; every other piece of argument text goes only into a
+   temp file (Step 1.5).
+   - mode **approve**: the argument must be a valid id with a branch `dante/<id>`. Otherwise stop: "not a dante run id".
    - mode **run**:
-     - `#<n>` → issue intake, `<id>` = `<n>`;
-     - first token is an existing run id (`<n>` or `local-<slug>`, with a branch `dante/<id>`) → resume; the optional rest (quotes stripped) is a **reply**;
+     - `#<n>` with a valid number → issue intake, `<id>` = `<n>`;
+     - first token is a valid id with a branch `dante/<id>` → resume; the optional rest (quotes stripped) is a **reply**;
      - anything else → new text intake, `<id>` = `local-<slug>`.
-5. **Slug:** lowercase the intake's first line; turn each run of characters outside `[a-z0-9]` into `-`;
+5. **Redact first.** Write each new intake text or reply to a temp file outside the repo **with the Write tool**
+   (never through a shell command line), e.g. `$TMPDIR/dante-intake-<random>.txt`. Redact it with
+   `dante:gh-collab` `redact`, then delete the temp file. From here on use only the redacted text and its kinds.
+   If `redact` fails, stop and write nothing.
+   **Slug** (new text intake only), from the **redacted** text: replace each `[redacted: <kind>]` with
+   `redacted`; lowercase the first line; turn each run of characters outside `[a-z0-9]` into `-`;
    keep the first 5 `-`-separated words; cut to ≤40 characters; trim `-`. If `<root>/local-<slug>/` exists on
    any branch, or branch `dante/local-<slug>` exists, append `-2`, `-3`, … until neither exists.
 6. **Issue intake:** read it with `dante:gh-collab` `read-issue <n>`. Closed issue → stop: "issue is closed".
 7. **Branch:** if `dante/<id>` exists, check it out. Otherwise create it from the default branch, except
    that a run you are about to decline (Step 2) creates nothing.
 8. **Read** `<dir>status.md` if it exists. A missing optional field counts as empty.
-9. **Human commits:** if `<dir>qa-report.md` exists, list `git log <Head>..HEAD --format='%H %(trailers:key=Dante-Run,valueonly)'`.
+9. **Human commits:** if `<dir>qa-report.md` exists, list `git log --first-parent <Head>..HEAD --format='%H %(trailers:key=Dante-Run,valueonly)'`
+   (first parent only: commits a sync merge brings in from the default branch are not human commits on this branch).
    A commit with an empty trailer is a human commit. If any exist, note "human commits since QA: <shas>" in the
    status Deviations log; the build rows of the resume table then re-run QA.
 
@@ -69,8 +78,8 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
 
 1. Create `dante/<id>` from the default branch (if not done) and `<dir>`.
 2. Run `dante:project-context` for `<id>`. It writes `<dir>project.md`.
-3. Save the raw intake to `$TMPDIR/dante-<id>-intake.txt` and redact it with `dante:gh-collab` `redact`.
-   Keep the redacted text and the list of kinds.
+3. Use the redacted intake and its kinds from Step 1.5 (for an issue intake: redact the issue body the same
+   way now, before anything is written).
 4. Write `<dir>intake.md` from `templates/intake-quick-fix.md` (this skill's directory). `## Problem` holds the
    redacted text verbatim. `G-1` restates the requested outcome from that text only.
 5. Write `<dir>plan.md` from `templates/plan.md`:
@@ -99,13 +108,13 @@ If a question blocks the plan, stop before step 5 instead:
 | stage | input | action |
 |---|---|---|
 | `planning` | any | redo Step 3 from the first missing artifact |
-| `needs-input` | a reply | redact the reply (`dante:gh-collab` `redact`, from a temp file); write it into the `answer` column of the open `Q-n` rows it answers (status `answered`); then resume what asked. A planning question resumes Step 3 at step 5; stop options are in the build rows. Questions it leaves open that block the plan: ask again for those only |
+| `needs-input` | a reply to an open stop-options row | Stop with options, the replies list |
+| `needs-input` | a reply to other open `Q-n` rows | use the reply as redacted in Step 1.5; write it into the `answer` column of the open `Q-n` rows it answers (status `answered`); then resume what asked. A planning question resumes Step 3 at step 5. Questions it leaves open that block the plan: ask again for those only |
 | `needs-input` | no reply | re-post the open questions |
 | `awaiting-approval` | mode run, no reply | re-post the plan |
-| `awaiting-approval` | mode run, a reply | feedback: redact it, record it as a Deviations line "plan feedback", revise `plan.md` (and `intake.md` only by appending to Assumptions), commit, re-post the plan |
+| `awaiting-approval` | mode run, a reply | feedback (redacted in Step 1.5): record it as a Deviations line "plan feedback", revise `plan.md` (and `intake.md` only by appending to Assumptions), commit, re-post the plan |
 | `awaiting-approval` | mode approve | **build** (see Build, Start) |
 | `building` | mode run | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → Done (local) |
-| `needs-input` | a reply to an open stop-options row | Stop with options, the replies list |
 | `in-review` | mode run | print "ready; open a PR if you want one" and the QA verdict; do nothing else |
 | any other | mode approve | print the current stage; do nothing |
 
@@ -114,7 +123,8 @@ If a question blocks the plan, stop before step 5 instead:
 ### Start (on approve)
 
 1. Set `stage: building`; add a `runs` line ("build"); commit (`dante(<id>): approved`).
-2. **Sync:** `git merge --no-edit <default>` into `dante/<id>` (merge, never rebase). On a conflict outside
+2. **Sync:** `git merge <default> -m "dante(<id>): sync <default>" -m "Dante-Run: <id>"` into `dante/<id>`
+   (merge, never rebase; the message keeps the commit rule). On a conflict outside
    `<dir>`, dispatch DEV with the conflict list; if DEV doesn't return `done`, handle it as a role result (below).
 3. Go to **Walk tasks**.
 
@@ -149,7 +159,8 @@ Add a `Q-n` row (`from: orchestrator`, `to: human`, question "Run stopped at <st
 `stage: needs-input`, commit, push if `origin` exists, and post it ("reply with `/dante:run <id> \"<option>\"`").
 The run ends.
 
-Replies to an open stop-options row (resume table, `needs-input`), after recording the answer:
+Replies to an open stop-options row (resume table, `needs-input`): use the reply as redacted in Step 1.5, never
+the raw text. Record that redacted reply in the row's `answer` column, then:
 - `retry` → run the stopped step again (`stage: building`).
 - `more` → set `qa_round: 0`, add the Deviations line "QA cap extended by human (Q-n)", `stage: building`,
   then continue the fix loop (dev-review-fixes on the open blocking `QA-n`, then QA).
@@ -160,8 +171,10 @@ Replies to an open stop-options row (resume table, `needs-input`), after recordi
 
 ### QA
 
-**Stale report:** `qa-report.md`'s `Head:` is stale if `git diff --name-only <Head>..HEAD -- . ':!<dir>'`
-is non-empty (a later commit touches files outside `<dir>`). Commits that change only `<dir>` never make it stale.
+**Stale report:** let `<R>` = `git log -1 --format=%H -- <dir>qa-report.md` (QA's own commit of the report,
+which also holds its acceptance tests). The report is stale if `git diff --name-only <R>..HEAD -- . ':!<dir>'` is
+non-empty (a later commit touches files outside `<dir>`). Commits that change only `<dir>`, and QA's own test
+files, never make it stale.
 
 1. Dispatch the `dante:qa` subagent with: run id, `<dir>`, the default branch, and round `qa_round + 1`.
 2. Read its result (Role results). Then read line 1 of `<dir>qa-report.md`:
