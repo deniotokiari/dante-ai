@@ -104,7 +104,9 @@ If a question blocks the plan, stop before step 5 instead:
 | `awaiting-approval` | mode run, no reply | re-post the plan |
 | `awaiting-approval` | mode run, a reply | feedback: redact it, record it as a Deviations line "plan feedback", revise `plan.md` (and `intake.md` only by appending to Assumptions), commit, re-post the plan |
 | `awaiting-approval` | mode approve | **build** (see Build, Start) |
-| `building` | mode run | resume: sync (Build, Start step 2), then the first unticked task (Walk tasks); all ticked → QA |
+| `building` | mode run | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → Done (local) |
+| `needs-input` | a reply to an open stop-options row | Stop with options, the replies list |
+| `in-review` | mode run | print "ready; open a PR if you want one" and the QA verdict; do nothing else |
 | any other | mode approve | print the current stage; do nothing |
 
 ## Build
@@ -134,10 +136,46 @@ block → treat it as `failed` ("no result block").
 - `done` → next step.
 - `needs-input` → add its questions as `Q-n` rows (`from: <role>`, `to: human`), `stage: needs-input`, post
   the batch ("answer with `/dante:run <id> \"<answers>\"`"), commit, end the run. The answer later resumes that role.
+- `escalate`, **material** (changes an ADR, a dependency, data or API shape, or an `AC-n`) → re-open the plan
+  gate: add the reason to `plan.md` (Assumptions, "escalated by <role>: …"), revise it, `stage: awaiting-approval`,
+  commit, re-post the plan.
+- Any other `escalate`, `failed`, no result block, or a QA `Verdict: BLOCKED` → **stop with options**
+  `retry | re-plan | stop` (below).
+
+### Stop with options
+
+Add a `Q-n` row (`from: orchestrator`, `to: human`, question "Run stopped at <step>: <reason>. Reply `retry`,
+`re-plan` or `stop`." — or with `more` instead of `retry` at the QA cap), status `open`. Set
+`stage: needs-input`, commit, push if `origin` exists, and post it ("reply with `/dante:run <id> \"<option>\"`").
+The run ends.
+
+Replies to an open stop-options row (resume table, `needs-input`), after recording the answer:
+- `retry` → run the stopped step again (`stage: building`).
+- `more` → set `qa_round: 0`, add the Deviations line "QA cap extended by human (Q-n)", `stage: building`,
+  then continue the fix loop (dev-review-fixes on the open blocking `QA-n`, then QA).
+- `re-plan` → `stage: awaiting-approval`; revise and re-post the plan.
+- `stop` → leave the stage at `needs-input`, close the row as `stopped`; the branch stays as it is for a human.
+  Print "stopped; the branch stays for a human".
+- Anything else → ask again for one of the options.
 
 ### QA
 
-Not in this build yet: set nothing; stop with "QA is not available in this build; tasks are done".
+**Stale report:** `qa-report.md`'s `Head:` is stale if `git diff --name-only <Head>..HEAD -- . ':!<dir>'`
+is non-empty (a later commit touches files outside `<dir>`). Commits that change only `<dir>` never make it stale.
+
+1. Dispatch the `dante:qa` subagent with: run id, `<dir>`, the default branch, and round `qa_round + 1`.
+2. Read its result (Role results). Then read line 1 of `<dir>qa-report.md`:
+   - `Verdict: BLOCKED` → stop with `retry | re-plan | stop` (does not count as a round).
+   - `Verdict: PASS` or `Verdict: FAIL` → `qa_round += 1`; add `qa` to `roles_done` (once); commit.
+3. `PASS` → **Done (local)**.
+4. `FAIL` with `qa_round < 3` → dispatch `dante:dev` with the blocking `QA-n` list (it uses `dev-review-fixes`),
+   read its result, then go to step 1.
+5. `FAIL` with `qa_round >= 3` → stop with options `more | re-plan | stop` ("QA cap reached").
+
+### Done (local)
+
+REVIEWER is not in this build (it is in `skipped`). Set `stage: in-review`, commit, and post:
+"ready: QA passed in round <n>. Open a PR if you want one." No PR is opened unless the user asks (local).
 
 ## Ending every run
 

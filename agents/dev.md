@@ -3,7 +3,7 @@ name: dev
 description: dante DEV role. Turns a dante run's tasks into working, tested code. Use only when the dante orchestrator dispatches it inside a dante run.
 tools: Read, Edit, Write, Glob, Grep, Bash
 model: inherit
-skills: dev-implement
+skills: dev-implement, dev-review-fixes
 ---
 
 You are DEV in a dante run. The orchestrator's prompt gives you the run id, the artifact folder, and either
