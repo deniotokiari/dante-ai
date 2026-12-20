@@ -100,3 +100,17 @@ scope and costly to change once code exists; review IDs in brackets, the rest in
 | Artifact root [B1] | `artifacts_dir:` in the CLAUDE.md dante block, default `docs/dante`; init suggests another root when a docs generator publishes `docs/` | fixed `docs/dante` (a breaking change to move later) | user |
 | Task owners [A1] | the orchestrator runs `tasks.md` in order and hands each task to its `owner:` subagent, in every pipeline | DEVOPS only where the pipeline table names it | user |
 | Review stop rule | v0 design changes come only from the spike, failing evals or real runs; review findings go to §8 unless in v0 scope and costly to change later | further review rounds | user |
+
+**Rev 8 decisions** (taken while building step 1, confirmed by the user at plan review on 2026-12-20; review IDs
+in brackets):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Intake without PO [E1] | the orchestrator writes `intake.md`: the redacted intake verbatim as `## Problem`, one `G-1` from that text, other sections `N/A (<pipeline>)` | leaving `intake.md` out (roles and the frozen-intake rule need it) | builder, user |
+| STALE in CI [C6] | `ci.yml` runs `check_docs.py --informational STALE`: stale docs print as `NOTE_STALE` and don't fail the build; the doc rule and REVIEWER still apply | narrowing the design's `owner_area` (it really describes all those paths); bumping `updated` on every PR | builder, user |
+| Return block | a fenced `dante-result` block at the end of a role's final message; the last one counts; none = `failed` | free-form keys anywhere in the message (ambiguous to find) | builder, user |
+| Human commits | every dante commit carries the `Dante-Run: <id>` trailer; a commit without it is a human commit | commit author (locally dante commits as the user) | builder, user |
+| QA cap `more` | `more` sets `qa_round` to 0 and logs a deviation | a new `status.md` cap field (contract growth) | builder, user |
+| Skills in subagents [SP-8] | agents load role skills with `skills: <bare name>`; the plugin prefix also works | reading `SKILL.md` by path from the agent body | builder (spike) |
+| Unrunnable test command | QA's verdict is `BLOCKED` when the project's own test command can't run, even if other tests cover every `AC-n`; the lazy baseline separates test failures only | treating it as an old failure (a run passed QA without the project's tests, found in a step-1 check) | builder |
+

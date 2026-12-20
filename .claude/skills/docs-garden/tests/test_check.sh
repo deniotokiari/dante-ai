@@ -104,4 +104,19 @@ printf -- '---\nstatus: active\nowner_area: [not-built/]\nupdated: 2026-12-01\n-
 echo "docs/a.md docs/b.md" > CLAUDE.md
 python3 -I "$script" --root "$clean" >/dev/null || { echo "expected exit 0 on clean repo (NOTE_ lines must not fail)"; fail=1; }
 
+# --informational KIND demotes that kind to NOTE_<KIND> (CI runs with --informational STALE).
+out="$(python3 -I "$script" --root "$repo" --informational STALE || true)"
+expect '^NOTE_STALE +docs/stale\.md'
+reject '^STALE '
+expect '^FROZEN_EDITED +docs/frozen\.md'
+
+staleonly="$(mktemp -d)"; trap 'rm -rf "$repo" "$clean" "$staleonly"' EXIT
+cd "$staleonly" && git init -q && git config user.email t@t && git config user.name t && mkdir docs src
+printf -- '---\nstatus: active\nowner_area: [src/]\nupdated: 2026-12-01\n---\n' > docs/s.md
+echo "docs/s.md" > CLAUDE.md; echo v1 > src/m.py
+git add -A && commit 2026-12-01 init
+echo v2 > src/m.py && git add -A && commit 2026-12-15 later
+python3 -I "$script" --root "$staleonly" >/dev/null && { echo "expected exit 1 with STALE as a failure"; fail=1; } || true
+python3 -I "$script" --root "$staleonly" --informational STALE >/dev/null || { echo "expected exit 0 with --informational STALE"; fail=1; }
+
 [ $fail -eq 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }

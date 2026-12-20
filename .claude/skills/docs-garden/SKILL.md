@@ -16,6 +16,9 @@ the user approves. Doc rules and statuses are defined in the repo's `CLAUDE.md`.
 1. Run the checker from the repo root:
    `python3 -I .claude/skills/docs-garden/scripts/check_docs.py`
    Exit 0 = no failing findings (`NOTE_*` lines are informational). Exit 1 = findings to handle.
+   CI runs it with `--informational STALE`: a stale doc is a prompt for judgment (the change may not make the
+   doc wrong), so there it prints as `NOTE_STALE` and does not fail the build. Handle `NOTE_STALE` lines
+   like `STALE` when you run this skill.
 2. For each finding, work out the proposal from the table below. Read the doc and the relevant code or
    git history before proposing; never propose from the finding line alone.
 3. Then do the judgment checks the script cannot (see below).
@@ -60,4 +63,4 @@ the user approves. Doc rules and statuses are defined in the repo's `CLAUDE.md`.
 ## Testing the checker
 
 `bash .claude/skills/docs-garden/tests/test_check.sh` builds a fixture repo with one planted problem per
-finding and must print `PASS`. Add a fixture case whenever you add a finding kind.
+finding and must print `PASS`. Add a fixture case whenever you add a finding kind or flag.
