@@ -1,0 +1,47 @@
+# Deterministic checks for dante-ai (design 5.9). The job `checks` is the default branch's required status check.
+# No Claude, no secrets; runs on fork PRs.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # check_docs.py compares doc dates with git history
+
+      - name: Repo check (manifests, frontmatter, version vs tag)
+        run: python3 -I scripts/check_repo.py
+
+      - name: Script tests
+        run: |
+          python3 -I -m unittest discover -s scripts -p 'test_*.py'
+          python3 -I -m unittest discover -s skills/gh-collab/scripts -p 'test_*.py'
+
+      - name: actionlint
+        run: |
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml
+
+      - name: Docs checker test
+        run: bash .claude/skills/docs-garden/tests/test_check.sh
+
+      - name: Docs check
+        run: python3 -I .claude/skills/docs-garden/scripts/check_docs.py --informational STALE

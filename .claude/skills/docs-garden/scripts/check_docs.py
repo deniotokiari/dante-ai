@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mechanical doc-hygiene checks for this repo. Stdlib only; needs git.
 
-Usage: python3 check_docs.py [--root DIR]
+Usage: python3 check_docs.py [--root DIR] [--informational KIND ...]
 Prints one finding per line: KIND  path  detail. Exit 1 if any finding, 0 if clean.
 NOTE_* lines are informational (e.g. owner_area paths not built yet) and do not affect the exit code.
 
@@ -61,7 +61,10 @@ def last_change(root, paths):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=".")
-    root = Path(ap.parse_args().root).resolve()
+    ap.add_argument("--informational", action="append", default=[], metavar="KIND",
+                    help="report KIND as NOTE_KIND, not counted for the exit code (repeatable)")
+    args = ap.parse_args()
+    root = Path(args.root).resolve()
 
     files = git(root, "ls-files", "-co", "--exclude-standard")
     if not files and not (root / ".git").exists():
@@ -129,6 +132,7 @@ def main():
     for f in strays:
         out.append(("STRAY", f, "markdown outside docs/ and known source dirs"))
 
+    out = [("NOTE_" + k if k in args.informational else k, p, d) for k, p, d in out]
     for kind, path, detail in out:
         print(f"{kind:<23} {path}  {detail}")
     return 1 if any(not k.startswith("NOTE_") for k, _, _ in out) else 0
