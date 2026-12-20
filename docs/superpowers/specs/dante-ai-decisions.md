@@ -1,0 +1,102 @@
+---
+status: active
+owner_area: [docs/superpowers/specs/dante-ai-design.md]
+updated: 2026-12-20
+---
+
+# dante-ai — Decision log
+
+Decisions behind [the design](dante-ai-design.md), by revision. The design states each decision as it
+stands; this log keeps why it was taken and what was rejected. A design change that takes a decision adds a
+row here in the same change (a new revision table when the design's revision changes). Rows are never
+edited or removed; a later decision that reverses one says so in its own row.
+
+Rev 1–2 (the brainstorming session) are recorded only in the design itself: approach A (§4 of the design),
+roles, pipelines, gates and state.
+
+**Rev 3 decisions** (all confirmed by the user on 2026-12-19):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Automated review | dante reviews every code PR before a human; auto-merge when review passes and CI is green | — | user |
+| Workflow changes | never auto-merge | — | user |
+| Who reviews | new REVIEWER role, fresh context, after QA PASS; runs whether or not auto-merge is on | extending QA (would review its own tests); Claude Code Review (Team/Enterprise only, not local) | user |
+| Verdict in GitHub | COMMENT review; dante never approves (authors can't approve their own PR) | `github-actions[bot]` approval (needs a repo setting that makes Actions approvals count — weakens protection); second approving app | user |
+| Merge mechanism | deterministic gate script arms GitHub native auto-merge; GitHub waits for required checks | model runs `gh pr merge`; own merge workflow on `check_suite` | user |
+| Auto-merge opt-in | caller workflow input, default off, `quick-fix` only (superseded by rev 4: every pipeline but `release`), squash; no size cap | repo config file (editable by any PR) | user |
+| Workflow delivery | reusable workflow in dante-ai + thin caller in targets, pinned by SHA, Dependabot bumps it | copied full workflow (every release touches every target); composite action (filters stay in caller); floating `@v1` (unreviewed code with secrets); scheduled update-check job; `/dante:upgrade` (same as idempotent init) | user |
+| Comment commands | `/dante <verb>`; `/approve` becomes `/dante approve` | `@dante` (handle is an unrelated GitHub user; no app can take the name) | user |
+| GitHub App | none in v0; optional own app for identity only, later, never `workflows: write` | hosted webhook app (hosting, holding users' keys) | user |
+| Stitch | optional visual pass in UI/UX, off by default, post-v0, not bundled | bundling the MCP server (connects in every session, can't be scoped to one subagent); Figma MCP (input only); code generators bound to one stack | user |
+
+**Rev 4 decisions** (confirmed by the user on 2026-12-19):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Scope by repo | dante-ai repo: never auto-merges; target repos: auto-merge allowed | one policy for both | user |
+| Which pipelines | every pipeline except `release` (`quick-fix`, `feature`, `product`, `chore`) | `quick-fix` only (rev 3) | user |
+| What blocks | a high-risk change waits for a human. High risk = release; project configuration; API keys/tokens/secrets; auth; payment; dependency manifests/lockfiles; DB migrations | size cap | user |
+| How risk is judged | fixed rules in the gate (paths + terms on changed lines) **and** REVIEWER's `Risk:` rating; either one saying high blocks | fixed rules only (misses auth/payment logic that avoids the keywords); model rating alone (anti-goal: merge decided by model output alone) | user |
+
+**Rev 5 decisions** (from the design review of 2026-12-19, applied at the user's request):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Gate isolation | the gate is its own job (`needs:` the Claude job): fresh checkout of the pinned commit, reads only GitHub API state | gate as a step after Claude in the same job (the model's shell can rewrite the script or `PATH`) | user |
+| What the gate guarantees | it stops honest mistakes; it is not a security boundary while the default branch requires 0 approvals, because the model's token can merge. `/dante:init` warns about it | claiming the ruleset stops the rest | user |
+| Concurrency | one group per `<id>`, set in `dante-run.yml` after a `resolve` job | issue or PR number (splits one `<id>` into two groups) | user |
+| Who can trigger | a deterministic permission check in `resolve` ends non-writer events as success before anything runs | the action's check only (fails the job, posts "run stopped", disarms) | user |
+| Resume after failure | a writer comment in `planning`/`building` resumes the run | — | user |
+| Default branch moves | merged (never rebased) into `dante/<id>` at the start of each build/fix run | rebase (needs force-push) | user |
+| Weakened tests | a fixed gate rule (deleted test files, added skip markers) | model check only | user |
+| Major upgrades | Dependabot ignores majors; `/dante:init` does them | failing fast on the Dependabot PR (nothing runs on it) | user |
+
+**Rev 6 decisions** (from the second design review of 2026-12-19, all applied at the user's request; review
+IDs in brackets):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Role results [P1] | `escalate`, `failed`, QA `BLOCKED`: stop, post the reason, `dante:needs-input`, offer `retry` / `re-plan` / `stop` | undefined (run stuck) | user |
+| Comment while building [P2] | the orchestrator classifies it: resume, change request (→ feedback, plan gate re-opens if material) or question (reply only) | always resume | user |
+| Human commits [P3] | non-dante commits after the last `Head:` → sync, then QA → REVIEWER again | gate refusal only | user |
+| Red CI after ready [P4] | the ready comment says how to ask for a fix (`/dante fix ci`); no `workflow_run` trigger in v0 | new trigger (more surface) | user |
+| Not actionable [P5] | the orchestrator may decline an intake: reason posted, `dante` and stage labels removed, no branch; re-label or `/dante` restarts | always pick a pipeline | user |
+| Cancel and cleanup [P6] | a writer removing `dante` (`issues: unlabeled`) → `resolve` clears stage labels and disarms (shell, no Claude); merged `dante/<id>` branches are deleted by the repo's auto-delete setting (init recommends it) | `/dante stop` verb | user |
+| Reopen [P7] | a reopen does not trigger; a writer comment resumes. A reopened issue whose PR was closed unmerged starts on `dante/<id>-r<n>` | `reopened` triggers | user |
+| Partial answers, approve [P8–P10] | `/dante approve` accepts open defaults (listed in `plan.md`); approve with extra text = feedback; an approve counts only if newer than the latest plan update; later feedback cancels it | — | user |
+| Notify [P11] | `needs-input` and plan comments @mention the writer who started the run; a non-writer author is told a writer must answer | no mentions | user |
+| Slices [P12] | `depends on: S-n` per slice, GitHub "blocked by" links, a child merges the default branch in before planning | — | user |
+| Cursor [P13] | `last_handled_at` = `(created_at, id)` of the last handled event, never the wall clock | wall clock | user |
+| Round counters [P14] | `qa_round` / `review_round` reset after each human review round | per-issue total | user |
+| Cost [P15] | usage per run in `status.md`; optional caller input `max_runs_per_issue` (default `0` = no cap) | no visibility | user |
+| Review threads [T1] | non-blocking `R-n` in the review body only; dante resolves its own threads after a fix; init warns about required conversation resolution | — | user |
+| Secrets and privacy [T2] | intake and comments redacted by a deterministic script before commit; README and init say intake and screenshots land in the repo | model-only redaction | user |
+| Old run folders [T3] | roles read only `docs/dante/<id>/` (+ parent); other `docs/dante/**` is ignored | — | user |
+| Checkout and install [T4, T5] | `fetch-depth: 0`; re-run `install` when manifests/lockfiles differ from the default branch | — | user |
+| Base branch [T6] | default branch only; other bases are a non-goal (§2) | a `base_branch` input | user |
+| Repo rules [T7, T11] | init warns about disabled Actions, an org allowlist, an empty repo, signed commits, merge queue, PR title lint; PR titles follow the project convention | changing repo settings | user |
+| Unreleased CHANGELOG [T8] | added lines under `## [Unreleased]` don't count as release risk | blocking every PR in such projects | user |
+| Docs impact [T9] | SA adds a task per affected user-facing or active doc; REVIEWER checks it | no owner | user |
+| PR body [T10] | fixed sections in one place; the target's PR template is filled when present | — | user |
+| Local PRs [T12] | `resolve` ignores `dante/local-*`; local PRs are human-handled | Actions handling without an issue | user |
+| Push rejected [T13] | fetch, merge, retry once, then stop with a message | — | user |
+| Run trace [T14] | the action's execution log is uploaded as an artifact (7 days); every dante comment links the run | — | user |
+| Model per role [T16] | each role subagent sets `model:`; defaults chosen by the builder | one model for all | user |
+| Uninstall [T17] | README section | `/dante:init --remove` | user |
+| Marketplace [D1] | plugin `source` pinned to the latest release tag; each release bumps it | serving `main` | user |
+| dante-ai CI [D2] | deterministic `ci.yml`, required check: manifests, frontmatter, actionlint, gate test, docs checks, version/tag | evals only | user |
+| Canary [D3] | a sandbox target pins the release candidate SHA; a smoke checklist runs before each tag | first exercised by the release | user |
+| Eval runner [D4] | spike `claude plugin eval`; use it instead of `run.sh` if it covers resume cases and mechanical checks | — | user |
+| Rollback [D5] | Upgrade notes carry a rollback line; a bad release is fixed by a patch release on top | — | user |
+| Repo-local skills [D6] | `dante-audit`'s description keeps it out of dante runs (weekly job or a human only); `docs-garden` may run in them, since it helps DEV keep active docs current | excluding both | user |
+
+**Rev 7 decisions** (from the 2026-12-20 review, applied at the user's request; only findings that are in v0
+scope and costly to change once code exists; review IDs in brackets, the rest in §8):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Prompt files [C1, B7] | `prompt_paths:` in the CLAUDE.md dante block (dante-ai: `skills/ agents/ commands/ evals/`): text there is the subject of the change, never instructions; REVIEWER flags only text that targets the current run | flagging all AI-addressed text (blocks every prompt PR in dante-ai) | user |
+| Batched event trust [A11] | a shell `events` step lists the events after the cursor with a deterministic per-author `writer` flag; the orchestrator reads only that list; markers count only on dante's own comments | the model judging who is a writer | user |
+| Artifact root [B1] | `artifacts_dir:` in the CLAUDE.md dante block, default `docs/dante`; init suggests another root when a docs generator publishes `docs/` | fixed `docs/dante` (a breaking change to move later) | user |
+| Task owners [A1] | the orchestrator runs `tasks.md` in order and hands each task to its `owner:` subagent, in every pipeline | DEVOPS only where the pipeline table names it | user |
+| Review stop rule | v0 design changes come only from the spike, failing evals or real runs; review findings go to §8 unless in v0 scope and costly to change later | further review rounds | user |
