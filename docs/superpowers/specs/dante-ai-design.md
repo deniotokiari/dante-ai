@@ -6,7 +6,7 @@ updated: 2026-12-20
 
 # dante-ai — Design
 
-Status: active, rev 7 · Date: 2026-12-20 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 8 · Date: 2026-12-20 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -388,7 +388,7 @@ Rules:
   for the reviewer; doesn't block). A command that can't run → `BLOCKED`, never pass, and doesn't count as a round.
 - **Fix loop:** QA FAIL → `dev-review-fixes` (`QA-n`) → QA. After QA PASS → REVIEWER. Review FAIL →
   `dev-review-fixes` (`R-n`) → QA → REVIEWER. Caps (in `status.md`): `qa_round` 3 → the orchestrator stops
-  and asks the human: `more` (3 more rounds), `re-plan` (re-open the plan gate) or `stop` (the PR stays draft
+  and asks the human: `more` (3 more rounds: `qa_round` is set to 0 and a deviation is logged), `re-plan` (re-open the plan gate) or `stop` (the PR stays draft
   for a human); `review_round` 2 → the PR is marked ready anyway, open `R-n` listed in the PR body,
   auto-merge refused. Both counters reset to 0 when a human review round starts (5.4).
 - `BLOCKED` stops the run with the `retry` / `re-plan` / `stop` options (5.2 Results); the human may first fix
@@ -787,7 +787,9 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   skill and agent has valid frontmatter, and every `skills:` name exists; on a tag, `plugin.json` version =
   tag and the marketplace pin = tag), `actionlint` (pinned binary, CI only) on `.github/workflows/*` and
   `templates/workflows/*`, `scripts/test_automerge_gate.sh` (canned `gh` output and diffs → arm/refuse, incl.
-  every risk category; from build step 7), and the docs checker test plus `check_docs.py`. No Claude, no
+  every risk category; from build step 7), the unit tests of `check_repo.py` and `redact.py`, and the docs
+  checker test plus `check_docs.py --informational STALE` (a stale doc is a prompt for judgment, not a
+  failure; the doc rule still applies and REVIEWER checks it). No Claude, no
   secrets, runs on fork PRs.
 - **QA on dante-ai's own PRs** (dogfooding): `ci.yml`'s commands are the project's tests. A prompt-only change
   has no automated behavior test in the run: QA lists "evals report on this PR" as a `human-check`, and the
@@ -944,7 +946,7 @@ the PR except where noted; roles read only their own `<id>` (and the parent's, 5
 |---|---|---|---|---|
 | `status.md` | orchestrator only | orchestrator; the events step reads `last_handled_at` | front-matter fields below; body: question table, deviations log | updated every run |
 | `project.md` | orchestrator (`project-context`) | all roles | ≤150 lines, fixed sections (5.2 Shared skills) | written on the issue's first run, reused |
-| `intake.md` | PO (`po-intake`); when PO doesn't run: §8 | all roles | Problem, Goals `G-n`, Users, In/Out of scope, Assumptions, Open questions (+ MoSCoW) | frozen after the first pass, updated in place by answers |
+| `intake.md` | PO (`po-intake`); when PO doesn't run, the orchestrator: `## Problem` = the redacted intake verbatim, one `G-1` from that text, the other sections `N/A (<pipeline>)` | all roles | Problem, Goals `G-n`, Users, In/Out of scope, Assumptions, Open questions (+ MoSCoW) | frozen after the first pass, updated in place by answers |
 | `attachments/` | `gh-collab` | PO, UI/UX | intake images, redacted names | frozen |
 | `requirements.md` | BA | UI/UX, SA, DEV, QA, REVIEWER | flows, edge cases, `AC-n` (Given/When/Then, cites `G-n`), Impact | IDs never renumbered |
 | `design.md` (+ `mock.html`) | UI/UX | SA, DEV | fixed skeleton (5.2 UI/UX) | — |
@@ -964,7 +966,13 @@ the PR except where noted; roles read only their own `<id>` (and the parent's, 5
 `parent`, `branch`, `runs[]`. Readers tolerate missing optional fields.
 
 **Role return block** (5.2): `result: done | needs-input | escalate | failed`, `artifacts: [...]`,
-`questions: [...]`, `replies: [...]` (DEV only), `summary:` (≤5 lines).
+`questions: [...]`, `replies: [...]` (DEV only), `summary:` (≤5 lines), in a fenced block with info string
+`dante-result` at the end of the subagent's final message. The orchestrator reads the last such block; none
+found counts as `failed`.
+
+**Commits:** every commit dante makes ends with the git trailer `Dante-Run: <id>`. A commit on `dante/<id>`
+without it is a human commit (5.5). Orchestrator subjects: `dante(<id>): <what>`; DEV and QA follow the
+project's convention.
 
 **IDs:** `G-n` (PO), `AC-n` (BA, or `plan.md`), `T-n` and `S-n` (SA), `Q-n` (`status.md`), `QA-n` (QA),
 `R-n` (REVIEWER). Never renumbered or reused.
@@ -1155,9 +1163,7 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | C2 | eval fixtures' `CLAUDE.md` / `.claude/` files load into dante-ai sessions (store them renamed; the runner renames them on copy) | build (step 2) |
 | C3, C4 | `GITHUB_TOKEN` tags skip `ci.yml`'s tag check; the marketplace pin points at a tag that exists only after the tag job; the tagged tree may differ from the canary's | step 5 |
 | C5 | no check that a caller-contract change bumps `caller_version` and is marked breaking | step 5 |
-| C6 | `check_docs.py` STALE fires on every change under this doc's broad `owner_area`, so every PR must bump `updated` | step 1 (when `ci.yml` is written) |
 | C7–C8, C10 | where SA records dante-ai decisions (the rev tables); `evals.yml` runs on draft pushes; CLAUDE.md "design only" goes stale | build |
-| C9 | `resolve`, the events step and `redact.py` have no tests in `ci.yml` | build (steps 1, 3) |
+| C9 | `resolve` and the events step have no tests in `ci.yml` | build (step 3) |
 | D1 | evals run in local mode only, so Actions routing (routing table, cursor, approve ordering, trust) is covered only by the canary | after step 4 |
-| E1 | who writes `intake.md` (the frozen issue body, 5.2) in pipelines where PO doesn't run (`quick-fix`, `release`); found while writing 5.13 | build (step 1) |
 | D2 | spike: "blocked by" (issue dependencies) and sub-issues APIs with the App token | step 5 |
