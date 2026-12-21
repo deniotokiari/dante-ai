@@ -17,7 +17,7 @@ Execute the given tasks **in order**. Tasks live in `<dir>tasks.md` if it exists
 3. Run the `done when` check and the project's test command. Read the output.
 4. Tick the task: change its `- [ ]` to `- [x]` (the only edit you may make under `<dir>`).
 5. Commit the code, tests and tick together. Follow the project's commit convention (`project.md`
-   Conventions; Conventional Commits if used). The body ends with the git trailer line `Dante-Run: <id>`.
+   Conventions; Conventional Commits if used). The body ends with the git trailer line `Dante-Run: <id>`, in one final block with any other trailers (e.g. `Co-Authored-By`; no blank line between them).
    Push only if remote `origin` exists: `git push origin HEAD`.
 6. Check that `git status --porcelain` is empty. Remove caches your test runs created if they are untracked.
 

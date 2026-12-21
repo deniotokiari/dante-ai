@@ -34,7 +34,7 @@ branch, round `<n>`. Do **not** read DEV's summaries or commit messages as evide
    `Verdict: PASS`, `Verdict: FAIL` or `Verdict: BLOCKED`. Then `Round: <n>` (the number the orchestrator gave)
    and `Head: <sha>` (the commit you tested: `git rev-parse HEAD` before your own commit).
 8. **Commit** the report and any acceptance tests (subject `test(qa): round <n>` or the project's convention;
-   the body ends with `Dante-Run: <id>`). Push only if `origin` exists. Leave the work tree clean.
+   the body ends with the git trailer line `Dante-Run: <id>`, in one final block with any other trailers (e.g. `Co-Authored-By`; no blank line between them)). Push only if `origin` exists. Leave the work tree clean.
 
 ## Evidence kinds
 

@@ -7,6 +7,7 @@
 #   DANTE_EVAL_CASES_DIR   read cases from this directory instead of evals/cases/
 #
 # Per case it prints one of: PASS <case> | FAIL <case>: <check> (one line per failed check) | BUDGET <case>: step <n>
+#   | ERROR <case>: step <n>: <message> (the session itself failed, e.g. a usage limit; counts as a failure)
 # Report: evals/reports/<UTC stamp>/report.md, with each step's JSON output next to it.
 # Exit: 0 all PASS · 1 any FAIL · 3 no FAIL but some BUDGET.
 set -euo pipefail
@@ -87,6 +88,13 @@ run_case() {
     if grep -q '"subtype":"error_max_turns"' "$out/step-$n.json"; then
       echo "BUDGET $name: step $n"; echo "| $name | BUDGET | step $n hit --max-turns $max_turns |" >> "$REPORT"
       BUDGETS=$((BUDGETS+1)); return
+    fi
+    if grep -q '"is_error":true' "$out/step-$n.json" || [ ! -s "$out/step-$n.json" ]; then
+      local why; why="$(python3 -I -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("result","")[:120].replace("|","/"))
+except Exception: print("no JSON output")' "$out/step-$n.json" | head -1)"
+      echo "ERROR $name: step $n: $why"; echo "| $name | ERROR | step $n: $why |" >> "$REPORT"
+      FAILS=$((FAILS+1)); return
     fi
     if [ -z "$id" ]; then
       after="$(git -C "$repo" for-each-ref --format='%(refname:short)' 'refs/heads/dante/')"
