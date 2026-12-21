@@ -122,6 +122,53 @@ class CheckRepoTest(unittest.TestCase):
             self.assertEqual(main(["--root", str(make_repo({"agents/dev.md": "x"}))]), 1)
         self.assertIn("NO_FRONTMATTER", buf.getvalue())
 
+    # Step 2: eval cases, fixtures, hardening.
+    CASE = ("---\nfixture: f\nmax_turns: 5\n---\n# c\n\n```steps\n/dante:run \"x\"\n```\n\n"
+            "```checks\nok :: true\n```\n")
+
+    def test_case_valid(self):
+        self.assertEqual(check(make_repo({"evals/cases/a.md": self.CASE, "evals/fixtures/f/x": "1"}), None), [])
+
+    def test_case_missing_blocks(self):
+        bad = self.CASE.split("```checks")[0]
+        f = check(make_repo({"evals/cases/a.md": bad, "evals/fixtures/f/x": "1"}), None)
+        self.assertEqual(kinds(f), ["BAD_CASE"])
+
+    def test_case_bad_check_line(self):
+        bad = self.CASE.replace("ok :: true", "ok true")
+        f = check(make_repo({"evals/cases/a.md": bad, "evals/fixtures/f/x": "1"}), None)
+        self.assertEqual(kinds(f), ["BAD_CASE"])
+
+    def test_case_missing_frontmatter_key(self):
+        bad = self.CASE.replace("max_turns: 5\n", "")
+        f = check(make_repo({"evals/cases/a.md": bad, "evals/fixtures/f/x": "1"}), None)
+        self.assertEqual(kinds(f), ["BAD_CASE"])
+
+    def test_case_unknown_fixture(self):
+        self.assertEqual(kinds(check(make_repo({"evals/cases/a.md": self.CASE}), None)), ["NO_FIXTURE"])
+
+    def test_fixture_bare_claude_md(self):
+        base = {"evals/cases/a.md": self.CASE, "evals/fixtures/f/x": "1"}
+        self.assertEqual(kinds(check(make_repo({**base, "evals/fixtures/f/CLAUDE.md": "x"}), None)), ["FIXTURE_CONFIG"])
+        self.assertEqual(kinds(check(make_repo({**base, "evals/fixtures/f/.claude/s.json": "{}"}), None)), ["FIXTURE_CONFIG"])
+        self.assertEqual(check(make_repo({**base, "evals/fixtures/f/CLAUDE.md.fixture": "x"}), None), [])
+
+    def test_plugins_not_list(self):
+        mk = json.dumps({"name": "dante-ai", "owner": {"name": "x"}, "plugins": {}})
+        self.assertEqual(kinds(check(make_repo({".claude-plugin/marketplace.json": mk}), None)), ["BAD_JSON"])
+        mk2 = json.dumps({"name": "dante-ai", "owner": {"name": "x"}, "plugins": ["dante"]})
+        self.assertEqual(kinds(check(make_repo({".claude-plugin/marketplace.json": mk2}), None)), ["BAD_JSON"])
+
+    def test_bom_frontmatter(self):
+        f = check(make_repo({"skills/x/SKILL.md": "\ufeff---\nname: x\ndescription: d\n---\n"}), None)
+        self.assertEqual(f, [])
+
+    def test_block_list_skills(self):
+        ok = "---\nname: dev\ndescription: d\ntools: Read\nmodel: inherit\nskills:\n  - x\n---\n"
+        self.assertEqual(check(make_repo({"agents/dev.md": ok}), None), [])
+        bad = ok.replace("  - x", "  - nope")
+        self.assertEqual(kinds(check(make_repo({"agents/dev.md": bad}), None)), ["UNKNOWN_SKILL"])
+
 
 if __name__ == "__main__":
     unittest.main()
