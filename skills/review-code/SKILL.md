@@ -10,7 +10,8 @@ Write `<dir>review.md` from `templates/review.md` (this skill's directory), **ov
 ## Inputs
 
 - The diff: `git diff <default>...HEAD`. `<head>` is `git rev-parse HEAD`.
-- `plan.md`, `requirements.md` or the plan's `AC-n`, `tasks.md`, `architecture.md` and ADRs, `project.md`,
+- `plan.md`, `requirements.md` or the plan's `AC-n` (ignore items and tasks that end with `dropped: <reason>`:
+  they are out of scope, and code for them is itself a scope finding), `tasks.md`, `architecture.md` and ADRs, `project.md`,
   `qa-report.md`, and the `status.md` Deviations log.
 - **Not** DEV's summary, commit messages as evidence, or a PR body.
 

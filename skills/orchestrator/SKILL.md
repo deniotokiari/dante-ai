@@ -97,10 +97,15 @@ The planning sequence of `feature` is `po`, `ba`, `uiux`, `sa`.
   TUI commands and their output, bot or chat messages. Otherwise add `uiux: <reason>` to `skipped`.
 - Dispatch each role in order as the `dante:<role>` subagent (Agent tool). Give it the run id, `<dir>`, the
   default branch, its mode (PO: `first-pass` | `update` | `answer`), the redacted intake text (PO first-pass),
-  and the artifact paths written so far. A role whose agent file is missing from the plugin stops the run as a
+  the artifact paths written so far, and every `plan feedback:` line of the Deviations log (oldest first) if
+  there are any. A role whose agent file is missing from the plugin stops the run as a
   `failed` result: "<role> is not in this build".
 - **After each role, in order:**
-  1. **Write-limit check:** every path in `git status --porcelain` must be inside `<dir>`. Revert any other
+  1. **HEAD check:** before the dispatch, commit any pending `status.md` change and note `<before>` =
+     `git rev-parse HEAD`. If HEAD has moved when the
+     role returns (the role committed, which it must never do), run `git reset --hard <before>` and add the
+     Deviations line `write-limit: <role> committed, reset to <before>`; then handle the role as `failed`
+     ("committed outside its write limit"). Otherwise, the **write-limit check:** every path in `git status --porcelain` must be inside `<dir>`. Revert any other
      path (`git checkout -- <path>` if tracked, else delete it), and add the Deviations line
      `write-limit: <role> wrote <paths>, reverted`.
   2. Read its result (Role results).
@@ -137,17 +142,21 @@ open questions with defaults, and "approve with `/dante:approve <id>`, or reply 
 ## Plan feedback and override
 
 **Plan feedback** (a reply at `awaiting-approval`, redacted in Step 1.5). Record it as a Deviations line
-`plan feedback: <text>`. Then:
+`plan feedback: <text>` (that line is how a later session finds it). Then:
 - **quick-fix:** revise `plan.md` (and `intake.md` only by appending to Assumptions); go to Plan gate.
 - **feature:** route it to the **earliest affected role**: scope or goals → `po` (mode `update`); behavior or
-  acceptance criteria → `ba`; screens, output or copy → `uiux`; technical approach or tasks → `sa`. Re-run that
-  role with the feedback, then **every later role** of the planning sequence (skipped ones stay skipped
-  unless the feedback makes them apply), each with the feedback and the updated artifacts. Then Plan gate.
+  acceptance criteria → `ba`; screens, output or copy → `uiux`; technical approach or tasks → `sa`. **Before
+  dispatching anything**, remove that role and **every later role** of the planning sequence from
+  `roles_done`, set `stage: planning`, and commit (`dante(<id>): plan feedback`). Then run Planning roles from
+  that role on (skipped ones stay skipped unless the feedback makes them apply), each with the feedback and the
+  updated artifacts. Then Plan gate. An interrupted session resumes through the `planning` row, which runs
+  exactly the roles still owed.
 
 **Override** (a reply asking for another pipeline). Only `quick-fix` → `feature` exists in this build; any other
 target → reply "that pipeline is not in this build" and re-post the plan. For `feature`: set `pipeline: feature`
 and a new `reason` ("human override at the plan gate"); remove `po, ba, uiux, sa` from `skipped`; keep every
-artifact. Run Planning roles with PO in mode `update`: PO rewrites `intake.md` into the PO sections but keeps the
+artifact; set `stage: planning` and commit (`dante(<id>): override to feature`) before dispatching anything.
+Run Planning roles with PO in mode `update`: PO rewrites `intake.md` into the PO sections but keeps the
 existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-posted as `feature`).
 
 ## Resume table (status.md exists)
@@ -156,8 +165,12 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 |---|---|---|
 | `planning` | any | quick-fix: redo Step 3 from the first missing artifact. feature: dispatch the first role of the planning sequence that is neither in `roles_done` nor `skipped`; all done → Plan gate |
 | `needs-input` | a reply to an open stop-options row | Stop with options, the replies list |
-| `needs-input` | a reply to other open `Q-n` rows | use the reply as redacted in Step 1.5; write it into the `answer` column of the open `Q-n` rows it answers (status `answered`); then resume what asked (a role's question re-runs that role; an orchestrator question resumes Plan gate). Questions it leaves open that block the plan: ask again for those only |
-| `needs-input` | no reply | re-post the open questions |
+| `needs-input` | a reply to other open `Q-n` rows | use the reply as redacted in Step 1.5; write it into the `answer` column of the open `Q-n` rows it answers (status `answered`). Questions it leaves open that block the plan: ask again for those only. If no `Q-n` is open any more: **restore the stage** (below), commit, then resume what asked (a role's question re-runs that role; an orchestrator question resumes Plan gate) |
+| `needs-input` | no reply, some `Q-n` open | re-post the open questions |
+| `needs-input` | no reply, no `Q-n` open | **restore the stage** (below), commit, and follow the row for that stage |
+
+**Restore the stage:** `building` if `runs` has a "build" line (the plan was approved), else `planning`. In
+`planning`, the role that asked is not in `roles_done`, so the `planning` row runs it and every later role.
 | `awaiting-approval` | mode run, no reply | re-post the plan |
 | `awaiting-approval` | mode run, a reply asking for another pipeline ("use the <pipeline> pipeline") | **Override** (below) |
 | `awaiting-approval` | mode run, other reply | **Plan feedback** (below) |
@@ -214,7 +227,8 @@ the raw text. Record that redacted reply in the row's `answer` column, then:
 - `retry` → run the stopped step again (`stage: building`).
 - `more` → set `qa_round: 0`, add the Deviations line "QA cap extended by human (Q-n)", `stage: building`,
   then continue the fix loop (dev-review-fixes on the open blocking `QA-n`, then QA).
-- `re-plan` → `stage: awaiting-approval`; revise and re-post the plan.
+- `re-plan` → `stage: awaiting-approval`, `qa_round: 0`, `review_round: 0`; revise and re-post the plan
+  (a feature run routes the revision as Plan feedback).
 - `stop` → leave the stage at `needs-input`, close the row as `stopped`; the branch stays as it is for a human.
   Print "stopped; the branch stays for a human".
 - Anything else → ask again for one of the options.
@@ -246,7 +260,11 @@ files, never make it stale.
 
 REVIEWER runs only after a QA `PASS` that is not stale.
 1. Dispatch the `dante:reviewer` subagent with: run id, `<dir>`, the default branch, and round `review_round + 1`.
-2. **Write-limit check:** every path in `git status --porcelain` must be `<dir>review.md`. Revert any other path
+2. **HEAD check:** before the dispatch, commit any pending `status.md` change and note `<before>` =
+     `git rev-parse HEAD`. If HEAD has moved when the
+     role returns (the role committed, which it must never do), run `git reset --hard <before>` and add the
+     Deviations line `write-limit: reviewer committed, reset to <before>`; then handle the role as `failed`
+     ("committed outside its write limit"). Otherwise, the **write-limit check:** every path in `git status --porcelain` must be `<dir>review.md`. Revert any other path
    (`git checkout -- <path>` if tracked, else delete it), and add the Deviations line
    `write-limit: reviewer wrote <paths>, reverted`.
 3. Read its result (Role results), then line 1 of `<dir>review.md` (`Verdict: PASS` or `Verdict: FAIL`; anything
