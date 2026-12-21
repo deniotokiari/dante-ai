@@ -48,11 +48,10 @@ branch** (`git show <default>:CLAUDE.md`, between `<!-- dante:begin -->` and `<!
    If `redact` fails, stop and write nothing.
    **Slug** (new text intake only), from the **redacted** text: replace each `[redacted: <kind>]` with
    `redacted`; lowercase the first line; turn each run of characters outside `[a-z0-9]` into `-`;
-   keep the first 5 `-`-separated words; cut to ≤40 characters; trim `-`. If `<root>/local-<slug>/` exists on
-   any branch, or branch `dante/local-<slug>` exists, append `-2`, `-3`, … until neither exists.
+   keep the first 5 `-`-separated words; cut to ≤40 characters; trim `-`. If branch `dante/local-<slug>`
+   exists, append `-2`, `-3`, … until no such branch exists (branch names only: never look inside other run folders).
 6. **Issue intake:** read it with `dante:gh-collab` `read-issue <n>`. Closed issue → stop: "issue is closed".
-7. **Branch:** if `dante/<id>` exists, check it out. Otherwise create it from the default branch, except
-   that a run you are about to decline (Step 2) creates nothing.
+7. **Branch:** if `dante/<id>` exists, check it out. A new run's branch is created in Step 3 only.
 8. **Read** `<dir>status.md` if it exists. A missing optional field counts as empty.
 9. **Human commits:** if `<dir>qa-report.md` exists, list `git log --first-parent <Head>..HEAD --format='%H %(trailers:key=Dante-Run,valueonly)'`
    (first parent only: commits a sync merge brings in from the default branch are not human commits on this branch).
@@ -63,58 +62,85 @@ Then go to the **resume table** if `status.md` exists, else to **Step 2**.
 
 ## Step 2: Classify a new intake
 
-Pick the smallest pipeline that safely fits. **This build knows only `quick-fix`** (typo, small bug, config
-tweak: 1–3 acceptance criteria, 1–3 tasks, no new dependency, no data or API shape change).
+Pick the **smallest pipeline that safely fits**; when unsure between two, pick the larger and say why in `reason`.
 
-- It fits `quick-fix` → Step 3.
-- It needs more (a new feature, several outcomes, a new dependency) → **decline**: "needs the feature
-  pipeline, which is not in this build". 
-- It is not a change request for this repo (a question, a duplicate, out of scope, unclear even after one
-  question batch) → **decline** with that reason.
+| pipeline | fits | planning before the gate |
+|---|---|---|
+| `quick-fix` | typo, small bug, config tweak: 1–3 acceptance criteria, 1–3 tasks, no new dependency, no data or API shape change | the orchestrator writes `intake.md` and `plan.md` (Step 3, quick-fix) |
+| `feature` | new behavior: a new command, endpoint, screen or option; several outcomes | PO → BA → UI/UX (if UI) → SA (Planning roles) |
 
-A decline prints the reason and ends. It creates no branch, folder or `status.md`. Delete the branch if you created it in Step 1.
+Anything larger (a new app from scratch, a release, a CI or dependency chore) → **decline**: "needs the
+<product\|release\|chore> pipeline, which is not in this build". An intake that is not a change request for this
+repo (a question, a duplicate, out of scope, still unclear after one question batch) → **decline** with that reason.
 
-## Step 3: New quick-fix run, up to the plan gate
+A decline prints the reason and ends. It creates no branch, folder or `status.md`.
 
-1. Create `dante/<id>` from the default branch (if not done) and `<dir>`.
-2. Run `dante:project-context` for `<id>`. It writes `<dir>project.md`.
-3. Use the redacted intake and its kinds from Step 1.5 (for an issue intake: redact the issue body the same
+## Step 3: New run, up to the plan gate
+
+1. Create `dante/<id>` from the default branch, then `<dir>`.
+2. Write `<dir>status.md` from `templates/status.md`: `pipeline`, `reason`, `stage: planning`, one `runs`
+   line (date, "plan"), and `skipped` (quick-fix: `po, ba, uiux, sa: quick-fix`; both: `reviewer: not in this build`).
+3. Run `dante:project-context` for `<id>`. It writes `<dir>project.md`.
+4. Use the redacted intake and its kinds from Step 1.5 (for an issue intake: redact the issue body the same
    way now, before anything is written).
-4. Write `<dir>intake.md` from `templates/intake-quick-fix.md` (this skill's directory). `## Problem` holds the
-   redacted text verbatim. `G-1` restates the requested outcome from that text only.
-5. Write `<dir>plan.md` from `templates/plan.md`:
-   - 1–3 `AC-n` (Given/When/Then, concrete data, each citing `G-1`);
-   - 1–3 tasks in the exact line format `- [ ] T-n <title> | owner: dev | files: … | tests: … | covers: AC-… | done when: …`;
-   - both taken from the intake text, never invented;
-   - the redactions and hidden text (kinds and counts);
-   - `Author write access`: `n/a (local)` for text intake, else from `gh api repos/{owner}/{repo}/collaborators/<login>/permission`;
-   - every assumption and every open question with its default. Each open question is also a `Q-n` row in
-     `status.md` (`from: orchestrator`, `to: human`, the default in `answer` as `default: <x>`, status `open`).
-     `/dante:approve` accepts the defaults: it sets those rows to `default-accepted`.
-6. Write `<dir>status.md` from `templates/status.md`: `pipeline: quick-fix`, a `reason`,
-   `skipped: [po: quick-fix, ba: quick-fix, uiux: quick-fix, sa: quick-fix, reviewer: not in this build]`,
-   `stage: awaiting-approval`, and one `runs` line (date, "plan").
-7. Commit everything in `<dir>` (subject `dante(<id>): plan`), with the trailer. Push if `origin` exists.
-8. Post the plan with `dante:gh-collab` `post`: pipeline, reason, the `AC-n`, the tasks, assumptions,
-   open questions with defaults, and "approve with `/dante:approve <id>`, or reply with `/dante:run <id> \"<feedback>\"`".
+5. **quick-fix:** write `<dir>intake.md` from `templates/intake-quick-fix.md` (this skill's directory):
+   `## Problem` holds the redacted text verbatim, and `G-1` restates the requested outcome from that text only.
+   Then go to **Plan gate**.
+6. **feature:** go to **Planning roles**, with PO in mode `first-pass`.
 
-If a question blocks the plan, stop before step 5 instead:
-- add each question as a `Q-n` row (`from: orchestrator`, `to: human`, status `open`);
-- set `stage: needs-input` and commit;
-- post the batch: "answer with `/dante:run <id> \"<answers>\"`".
+If a question blocks the plan (yours or a role's), record it as described in Role results, `needs-input`.
+
+## Planning roles
+
+The planning sequence of `feature` is `po`, `ba`, `uiux`, `sa`.
+- **UI/UX runs** only when the change adds or alters what a human directly sees or uses: GUI screens, CLI or
+  TUI commands and their output, bot or chat messages. Otherwise add `uiux: <reason>` to `skipped`.
+- Dispatch each role in order as the `dante:<role>` subagent (Agent tool). Give it the run id, `<dir>`, the
+  default branch, its mode (PO: `first-pass` | `update` | `answer`), the redacted intake text (PO first-pass),
+  and the artifact paths written so far. A role whose agent file is missing from the plugin stops the run as a
+  `failed` result: "<role> is not in this build".
+- **After each role, in order:**
+  1. **Write-limit check:** every path in `git status --porcelain` must be inside `<dir>`. Revert any other
+     path (`git checkout -- <path>` if tracked, else delete it), and add the Deviations line
+     `write-limit: <role> wrote <paths>, reverted`.
+  2. Read its result (Role results).
+  3. On `done`: add the role to `roles_done` (once), then commit `<dir>` with subject `dante(<id>): <role>`
+     and the trailer. Push if `origin` exists.
+- **Questions to another role.** A question in a role's result reads `to: <role>: <question> (default: <x>)`.
+  For `to: po|ba|uiux|sa`: re-invoke that role **once** (PO in mode `answer`) with the question. Its answer
+  becomes a `Q-n` row (`from: <asker>`, `to: <role>`, status `answered`), and the asking role is re-run with
+  it. If the target can't answer, or the question is `to: human`, it joins the human batch (Role results, `needs-input`).
+
+When every role of the sequence is done or skipped, go to **Plan gate**.
+
+## Plan gate
+
+Write `<dir>plan.md` from `templates/plan.md`:
+- `Pipeline`, `Skipped` (every entry of `skipped`, with its reason);
+- **quick-fix:** 1–3 `AC-n` (Given/When/Then, concrete data, each citing `G-1`) and 1–3 tasks in the exact
+  line format `- [ ] T-n <title> | owner: dev | files: … | tests: … | covers: AC-… | done when: …`, both taken
+  from the intake text, never invented;
+- the redactions and hidden text (kinds and counts);
+- `Author write access`: `n/a (local)` for text intake, else from `gh api repos/{owner}/{repo}/collaborators/<login>/permission`;
+- every assumption and every open question with its default. Each open question is also a `Q-n` row in
+  `status.md` (`from: orchestrator`, `to: human`, the default in `answer` as `default: <x>`, status `open`).
+
+Set `stage: awaiting-approval`, commit `<dir>` (subject `dante(<id>): plan`) with the trailer, push if `origin`
+exists, and post the plan with `dante:gh-collab` `post`: pipeline, reason, the `AC-n`, the tasks, assumptions,
+open questions with defaults, and "approve with `/dante:approve <id>`, or reply with `/dante:run <id> \"<feedback>\"`".
 
 ## Resume table (status.md exists)
 
 | stage | input | action |
 |---|---|---|
-| `planning` | any | redo Step 3 from the first missing artifact |
+| `planning` | any | quick-fix: redo Step 3 from the first missing artifact. feature: dispatch the first role of the planning sequence that is neither in `roles_done` nor `skipped`; all done → Plan gate |
 | `needs-input` | a reply to an open stop-options row | Stop with options, the replies list |
-| `needs-input` | a reply to other open `Q-n` rows | use the reply as redacted in Step 1.5; write it into the `answer` column of the open `Q-n` rows it answers (status `answered`); then resume what asked. A planning question resumes Step 3 at step 5. Questions it leaves open that block the plan: ask again for those only |
+| `needs-input` | a reply to other open `Q-n` rows | use the reply as redacted in Step 1.5; write it into the `answer` column of the open `Q-n` rows it answers (status `answered`); then resume what asked (a role's question re-runs that role; an orchestrator question resumes Plan gate). Questions it leaves open that block the plan: ask again for those only |
 | `needs-input` | no reply | re-post the open questions |
 | `awaiting-approval` | mode run, no reply | re-post the plan |
 | `awaiting-approval` | mode run, a reply | feedback (redacted in Step 1.5): record it as a Deviations line "plan feedback", revise `plan.md` (and `intake.md` only by appending to Assumptions), commit, re-post the plan |
 | `awaiting-approval` | mode approve | **build** (see Build, Start) |
-| `building` | mode run | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → Done (local) |
+| `building` | mode run | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: BLOCKED` (not stale) → stop with `retry \| re-plan \| stop`; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → Done (local) |
 | `in-review` | mode run | print "ready; open a PR if you want one" and the QA verdict; do nothing else |
 | any other | mode approve | print the current stage; do nothing |
 
@@ -122,7 +148,8 @@ If a question blocks the plan, stop before step 5 instead:
 
 ### Start (on approve)
 
-1. Set `stage: building`; add a `runs` line ("build"); commit (`dante(<id>): approved`).
+1. Set `stage: building`; set every open orchestrator `Q-n` row that holds a `default:` to `default-accepted`;
+   add a `runs` line ("build"); commit (`dante(<id>): approved`).
 2. **Sync:** `git merge <default> -m "dante(<id>): sync <default>" -m "Dante-Run: <id>"` into `dante/<id>`
    (merge, never rebase; the message keeps the commit rule). On a conflict outside
    `<dir>`, dispatch DEV with the conflict list; if DEV doesn't return `done`, handle it as a role result (below).
@@ -144,7 +171,7 @@ When every task is ticked, go to **QA**.
 Read the **last** fenced block with info string `dante-result` in the subagent's final message. No such
 block → treat it as `failed` ("no result block").
 - `done` → next step.
-- `needs-input` → add its questions as `Q-n` rows (`from: <role>`, `to: human`), `stage: needs-input`, post
+- `needs-input` → add its questions as `Q-n` rows (`from: <role>`, `to: human`, status `open`), `stage: needs-input`, post
   the batch ("answer with `/dante:run <id> \"<answers>\"`"), commit, end the run. The answer later resumes that role.
 - `escalate`, **material** (changes an ADR, a dependency, data or API shape, or an `AC-n`) → re-open the plan
   gate: add the reason to `plan.md` (Assumptions, "escalated by <role>: …"), revise it, `stage: awaiting-approval`,
