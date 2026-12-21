@@ -5,9 +5,9 @@ SA, DEV, DEVOPS, QA, REVIEWER), locally and, later, in GitHub Actions. It takes 
 issue), picks the smallest pipeline that fits, stops for your approval of the plan, and drives the change to a
 QA-verified branch.
 
-**Status:** pre-release. Built so far: the local core (design step 1). The `quick-fix` pipeline with
-DEV and QA. REVIEWER, the other planning roles, the `feature` pipeline, GitHub Actions and `/dante:init` come
-in later steps. See [the design](docs/superpowers/specs/dante-ai-design.md), §7.
+**Status:** pre-release. Built so far, local only (design steps 1–2): the `quick-fix` pipeline and the
+`feature` pipeline, with all v0 roles (PO, BA, UI/UX, SA, DEV, QA, REVIEWER). DEVOPS, the other pipelines,
+GitHub Actions and `/dante:init` come in later steps. See [the design](docs/superpowers/specs/dante-ai-design.md), §7.
 
 ## Use it locally (before the first release)
 
@@ -19,7 +19,11 @@ In the target repo (clean work tree, at least one commit):
 
 - `/dante:run "<what to change>"` starts a run on branch `dante/local-<slug>` and stops at the plan gate.
 - `/dante:run #123` starts a run from GitHub issue 123 (read with `gh`; nothing is written to GitHub locally).
-- `/dante:approve <id>` approves the plan; DEV builds it and QA verifies it.
+- `/dante:approve <id>` approves the plan; DEV builds it, QA verifies it and REVIEWER reviews it (with up to one
+  fix round), and the run ends at `in-review`.
+- For a `feature` intake, PO, BA, UI/UX (when the change has a user-facing surface) and SA write the plan
+  before the gate. Plan feedback re-runs the earliest affected role; "use the feature pipeline" switches a
+  `quick-fix` run over.
 - `/dante:run <id> "<reply>"` answers questions, gives plan feedback, or picks `retry` / `re-plan` / `stop` / `more` after a stop.
 
 All state lives in `docs/dante/<id>/` on the run's branch (`status.md`, `plan.md`, `qa-report.md`, …), so a
@@ -40,3 +44,5 @@ Remove the plugin (`/plugin uninstall dante`, or stop passing `--plugin-dir`). R
 ## Develop dante-ai
 
 See `CLAUDE.md` for the repo's commands and doc rules. `ci.yml` runs the deterministic checks.
+`bash evals/run.sh [case …]` replays the behavior cases in `evals/cases/` against the fixtures (it uses model
+credits, so it is not in CI).

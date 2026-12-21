@@ -13,3 +13,14 @@ All notable changes to this project are documented here. The format follows
   options; `project-context`; local `gh-collab` with deterministic secret and hidden-text redaction; DEV
   (`dev-implement`, `dev-review-fixes`) and QA (`qa-verify`) subagents with the QA round cap.
 - `ci.yml`: repo check (`check_repo.py`), script tests, actionlint, docs checks.
+- All v0 roles (design step 2): PO (`po-intake`), BA (`ba-requirements`), UI/UX (`uiux-design`, text only),
+  SA (`sa-design`, `sa-tasks`) and REVIEWER (`review-code`); the `feature` pipeline with role-to-role
+  questions, write-limit checks, plan feedback routing and the `quick-fix` → `feature` override; the review
+  fix loop (cap 2) and QA test disputes.
+- `evals/run.sh` and five cases (`quick-fix`, `feature`, `resume-planning`, `override`, `review-fix`);
+  the `py-todo` fixture; `check_repo.py` validates cases and fixtures.
+
+### Fixed
+
+- Human-commit detection matches the `Dante-Run:` line instead of git's trailer parser, which an attribution
+  paragraph after the trailer defeated.
