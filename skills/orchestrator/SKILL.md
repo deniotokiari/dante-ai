@@ -79,7 +79,7 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
 
 1. Create `dante/<id>` from the default branch, then `<dir>`.
 2. Write `<dir>status.md` from `templates/status.md`: `pipeline`, `reason`, `stage: planning`, one `runs`
-   line (date, "plan"), and `skipped` (quick-fix: `po, ba, uiux, sa: quick-fix`; both: `reviewer: not in this build`).
+   line (date, "plan"), and `skipped` (quick-fix: `po, ba, uiux, sa: quick-fix`).
 3. Run `dante:project-context` for `<id>`. It writes `<dir>project.md`.
 4. Use the redacted intake and its kinds from Step 1.5 (for an issue intake: redact the issue body the same
    way now, before anything is written).
@@ -162,8 +162,8 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 | `awaiting-approval` | mode run, a reply asking for another pipeline ("use the <pipeline> pipeline") | **Override** (below) |
 | `awaiting-approval` | mode run, other reply | **Plan feedback** (below) |
 | `awaiting-approval` | mode approve | **build** (see Build, Start) |
-| `building` | mode run | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: BLOCKED` (not stale) → stop with `retry \| re-plan \| stop`; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → Done (local) |
-| `in-review` | mode run | print "ready; open a PR if you want one" and the QA verdict; do nothing else |
+| `building` | mode run | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: BLOCKED` (not stale) → stop with `retry \| re-plan \| stop`; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → then the review, in this order: `review.md` missing or stale (Review) → Review; review `Verdict: FAIL` and `review_round < 2` → Review step 4 (fixes); review `Verdict: FAIL` and `review_round >= 2` → Done (local); review `Verdict: PASS` → Done (local) |
+| `in-review` | mode run | print "ready; open a PR if you want one", the QA and review verdicts and any open blocking `R-n`; do nothing else |
 | any other | mode approve | print the current stage; do nothing |
 
 ## Build
@@ -226,19 +226,43 @@ which also holds its acceptance tests). The report is stale if `git diff --name-
 non-empty (a later commit touches files outside `<dir>`). Commits that change only `<dir>`, and QA's own test
 files, never make it stale.
 
-1. Dispatch the `dante:qa` subagent with: run id, `<dir>`, the default branch, and round `qa_round + 1`.
+1. Dispatch the `dante:qa` subagent with: run id, `<dir>`, the default branch, round `qa_round + 1`, and any
+   open DEV disputes of QA tests (below).
 2. Read its result (Role results). Then read line 1 of `<dir>qa-report.md`:
    - `Verdict: BLOCKED` → stop with `retry | re-plan | stop` (does not count as a round).
    - `Verdict: PASS` or `Verdict: FAIL` → `qa_round += 1`; add `qa` to `roles_done` (once); commit.
-3. `PASS` → **Done (local)**.
+3. `PASS` → **Review**.
 4. `FAIL` with `qa_round < 3` → dispatch `dante:dev` with the blocking `QA-n` list (it uses `dev-review-fixes`),
    read its result, then go to step 1.
+   **Disputes (design §8 A7):** a DEV reply `QA-n: dispute: <reason>` is about a test QA wrote. DEV never edits
+   it. Add the Deviations line `dispute: QA-n: <reason>` and pass the dispute to QA in step 1; QA corrects its test
+   or keeps it with its reason in `qa-report.md`. A dispute counts as an outcome, not a fix.
 5. `FAIL` with `qa_round >= 3` → stop with options `more | re-plan | stop` ("QA cap reached").
+
+### Review
+
+**Stale review:** let `<V>` = `git log -1 --format=%H -- <dir>review.md`. The review is stale if
+`git diff --name-only <V>..HEAD -- . ':!<dir>'` is non-empty.
+
+REVIEWER runs only after a QA `PASS` that is not stale.
+1. Dispatch the `dante:reviewer` subagent with: run id, `<dir>`, the default branch, and round `review_round + 1`.
+2. **Write-limit check:** every path in `git status --porcelain` must be `<dir>review.md`. Revert any other path
+   (`git checkout -- <path>` if tracked, else delete it), and add the Deviations line
+   `write-limit: reviewer wrote <paths>, reverted`.
+3. Read its result (Role results), then line 1 of `<dir>review.md` (`Verdict: PASS` or `Verdict: FAIL`; anything
+   else is a `failed` result). `review_round += 1`; add `reviewer` to `roles_done` (once); commit `<dir>` with
+   subject `dante(<id>): reviewer round <n>` and the trailer; push if `origin` exists.
+4. `FAIL` with `review_round < 2` → dispatch `dante:dev` with the blocking `R-n` list (it uses
+   `dev-review-fixes`) and read its result. DEV's fixes make QA stale: go to **QA**, which runs again and then
+   comes back here (staleness drives the order).
+5. `FAIL` with `review_round >= 2` → add the Deviations line `review cap: open R-<n>, …` and go to **Done (local)**
+   anyway; the open blocking `R-n` are listed in the final post for the human.
+6. `PASS` → **Done (local)**.
 
 ### Done (local)
 
-REVIEWER is not in this build (it is in `skipped`). Set `stage: in-review`, commit, and post:
-"ready: QA passed in round <n>. Open a PR if you want one." No PR is opened unless the user asks (local).
+Set `stage: in-review`, commit, and post: "ready: QA passed in round <q>, review <PASS | FAIL with open R-…> in
+round <r>. Open a PR if you want one." No PR is opened unless the user asks (local).
 
 ## Ending every run
 

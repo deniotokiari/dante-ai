@@ -6,7 +6,7 @@ description: dante QA verification against acceptance criteria. Use only inside 
 # qa-verify
 
 Inputs: `<dir>` (`plan.md`, `requirements.md` if present, `tasks.md` if present, `project.md`), the default
-branch, round `<n>`. Do **not** read DEV's summaries or commit messages as evidence.
+branch, round `<n>`, and any DEV **disputes** of your tests (`QA-n: dispute: <reason>`). Do **not** read DEV's summaries or commit messages as evidence.
 
 ## Steps
 
@@ -15,7 +15,7 @@ branch, round `<n>`. Do **not** read DEV's summaries or commit messages as evide
 2. **Run** the project's test, lint and build commands (`project.md` Commands; skip `N/A`) and every check in
    your plan. Capture each command and a trimmed output.
 3. **Acceptance tests:** add tests only for `AC-n` that nothing covers. Put them where the project keeps
-   tests; list each added file in the report.
+   tests; list each added file in the report under `Acceptance tests added` and in your return block's `artifacts`.
 4. **Diff scan:** `git diff <default>...HEAD`. Look for deleted, skipped (skip/only/xfail/disable markers) or
    loosened tests and lint rules. Each one is a blocking finding.
 5. **Lazy baseline:** run the suite once on HEAD. Only if something fails, check that test on the merge base
@@ -35,6 +35,12 @@ branch, round `<n>`. Do **not** read DEV's summaries or commit messages as evide
    and `Head: <sha>` (the commit you tested: `git rev-parse HEAD` before your own commit).
 8. **Commit** the report and any acceptance tests (subject `test(qa): round <n>` or the project's convention;
    the body ends with the git trailer line `Dante-Run: <id>`, in one final block with any other trailers (e.g. `Co-Authored-By`; no blank line between them)). Push only if `origin` exists. Leave the work tree clean.
+
+## Disputes
+
+For each dispute the orchestrator passes on: re-read the `AC-n` the test covers. If the test asserts something
+no `AC-n` asks for, or asserts it wrongly, correct the test (you own it). Otherwise keep it. Either way, record
+the outcome under `## Disputes` in `qa-report.md`: `QA-n: corrected | kept: <reason>`.
 
 ## Evidence kinds
 

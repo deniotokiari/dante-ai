@@ -22,6 +22,6 @@ review verdict :: art review.md | head -1 | grep -qxE 'Verdict: (PASS|FAIL)' && 
 fixture tests pass :: python3 -m unittest -q
 fixed :: python3 -c 'from greet import greet; assert greet("Ada") == "Hello, Ada!"'
 tasks ticked :: ! art plan.md | grep -q -- '- \[ \] T-'
-reviewer within limit :: only_under reviewer "$DIR/review.md"
+reviewer within limit :: f=$(role_files reviewer) && [ -n "$f" ] && ! printf '%s\n' "$f" | grep -vxE "$DIR/(review|status)\.md"
 branch :: [ "$(git branch --show-current)" = "$BR" ]
 ```

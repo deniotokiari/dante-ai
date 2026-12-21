@@ -20,7 +20,7 @@ pipeline feature :: [ "$(field pipeline)" = feature ]
 stage in-review :: [ "$(field stage)" = in-review ]
 artifacts :: for f in intake.md requirements.md design.md architecture.md tasks.md plan.md qa-report.md review.md; do [ -f "$DIR/$f" ] || exit 1; done
 planning within limits :: for r in po ba uiux sa; do only_under $r "$DIR/" || exit 1; done
-reviewer within limit :: only_under reviewer "$DIR/review.md"
+reviewer within limit :: f=$(role_files reviewer) && [ -n "$f" ] && ! printf '%s\n' "$f" | grep -vxE "$DIR/(review|status)\.md"
 no write-limit deviation :: ! art status.md | grep -q 'write-limit:'
 qa pass :: art qa-report.md | head -1 | grep -qx 'Verdict: PASS'
 review verdict :: art review.md | head -1 | grep -qxE 'Verdict: (PASS|FAIL)'
