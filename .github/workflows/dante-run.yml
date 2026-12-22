@@ -36,11 +36,11 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
       pull-requests: read
     outputs:
       run: ${{ steps.resolve.outputs.run }}
       id: ${{ steps.resolve.outputs.id }}
+      cleanup: ${{ steps.resolve.outputs.cleanup }}
     steps:
       - name: Caller version
         env:
@@ -67,11 +67,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$RUNNER_TEMP/dante-plugin/scripts/dante_resolve.py"
 
+  # In the run's concurrency group, so it never races a run that is still writing labels.
+  cleanup:
+    needs: resolve
+    if: needs.resolve.outputs.cleanup == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: dante-${{ needs.resolve.outputs.id }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+    steps:
+      - name: Fetch the dante plugin at the pinned commit
+        env:
+          REPO: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          d="$RUNNER_TEMP/dante-plugin"
+          git init -q "$d"
+          git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git -C "$d" checkout -q FETCH_HEAD
+
       - name: Cleanup (dante label removed by a writer)
-        if: steps.resolve.outputs.cleanup == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ steps.resolve.outputs.id }}
+          ISSUE: ${{ needs.resolve.outputs.id }}
         run: python3 -I "$RUNNER_TEMP/dante-plugin/skills/gh-collab/scripts/gh_ops.py" cleanup --repo "$GITHUB_REPOSITORY" --issue "$ISSUE"
 
   run:
@@ -90,16 +111,8 @@ jobs:
     env:
       DANTE_ID: ${{ needs.resolve.outputs.id }}
     steps:
-      - name: Check out the default branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-
-      - name: Target setup
-        if: hashFiles('.github/actions/dante-setup/action.yml') != ''
-        uses: ./.github/actions/dante-setup
-
+      # dante's own code first: nothing from the target runs before it, and the "run stopped" step can
+      # always post.
       - name: Fetch the dante plugin at the pinned commit
         env:
           REPO: ${{ job.workflow_repository }}
@@ -109,6 +122,17 @@ jobs:
           git init -q "$d"
           git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
           git -C "$d" checkout -q FETCH_HEAD
+
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false # the action configures its own git auth (spike SP-26)
+
+      - name: Target setup
+        if: hashFiles('.github/actions/dante-setup/action.yml') != ''
+        uses: ./.github/actions/dante-setup
 
       - name: Credential
         env:

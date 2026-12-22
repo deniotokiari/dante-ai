@@ -149,6 +149,25 @@ class Decide(unittest.TestCase):
              "sender": sender()}
         self.check(decide("pull_request_review", e), res(True, "7"))
 
+    def review_event(self, state, body):
+        return {"action": "submitted", "review": {"body": body, "state": state},
+                "pull_request": {"number": 30, "state": "open", "merged": False,
+                                 "head": {"ref": "dante/7", "repo": {"full_name": REPO}}},
+                "sender": sender()}
+
+    def test_review_approve_only_ignored(self):
+        for body in ("", None, "  \n"):
+            self.check(decide("pull_request_review", self.review_event("approved", body)),
+                       res(False, reason="approve-only review"))
+        self.check(decide("pull_request_review", self.review_event("APPROVED", "")),
+                   res(False, reason="approve-only review"))
+
+    def test_review_approve_with_body_runs(self):
+        self.check(decide("pull_request_review", self.review_event("approved", "nit: rename x")), res(True, "7"))
+
+    def test_review_changes_requested_runs(self):
+        self.check(decide("pull_request_review", self.review_event("changes_requested", "")), res(True, "7"))
+
     def test_unknown_event(self):
         self.check(decide("push", {"sender": sender()}), res(False))
 
