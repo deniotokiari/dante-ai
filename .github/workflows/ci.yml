@@ -39,7 +39,16 @@ jobs:
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
           echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" .github/workflows/*.yml
+          # actionlint 1.7.12 doesn't know job.workflow_repository / job.workflow_sha; GitHub has them (design 7.2 SP-2).
+          "$RUNNER_TEMP/actionlint" -ignore 'property "workflow_(repository|sha)" is not defined in object type' .github/workflows/*.yml
+
+      - name: actionlint (caller template, placeholders filled)
+        run: |
+          t="$RUNNER_TEMP/template-lint"
+          mkdir -p "$t/.github/workflows"
+          sed -e 's/__DANTE_SHA__/0000000000000000000000000000000000000000/' -e 's/__DANTE_VERSION__/v0.0.0/' \
+            templates/workflows/dante.yml > "$t/.github/workflows/dante.yml"
+          cd "$t" && "$RUNNER_TEMP/actionlint" .github/workflows/dante.yml
 
       - name: Docs checker test
         run: bash .claude/skills/docs-garden/tests/test_check.sh

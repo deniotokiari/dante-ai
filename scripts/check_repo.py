@@ -15,6 +15,9 @@ from pathlib import Path
 PLUGIN = ".claude-plugin/plugin.json"
 MARKET = ".claude-plugin/marketplace.json"
 MCP_ALLOWED = {"uiux"}
+TEMPLATE = "templates/workflows/dante.yml"
+RUN_WORKFLOW = ".github/workflows/dante-run.yml"
+USES_RE = re.compile(r"^\s*uses:\s*\S+/\.github/workflows/dante-run\.yml@__DANTE_SHA__\s+#\s*__DANTE_VERSION__\s*$", re.M)
 
 
 def parse_frontmatter(text):
@@ -116,6 +119,7 @@ def check(root, tag):
             need(rel, fm, ["description"])
 
     check_cases(root, out)
+    check_template(root, out)
 
     if tag and isinstance(plugin, dict):
         if "v" + str(plugin.get("version", "")) != tag:
@@ -124,6 +128,25 @@ def check(root, tag):
         if not (isinstance(src, dict) and src.get("ref") == tag):
             out.append(("PIN_TAG", MARKET, f"plugin source must be pinned to ref '{tag}'"))
     return out
+
+
+def check_template(root, out):
+    """The caller template (design 5.6): one pinned `uses:` with both placeholders; caller_version in step."""
+    t = root / TEMPLATE
+    if not t.is_file():
+        return
+    text = t.read_text(errors="replace")
+    n = len(USES_RE.findall(text))
+    if n != 1:
+        out.append(("BAD_TEMPLATE", TEMPLATE,
+                    f"needs exactly one 'uses: …/dante-run.yml@__DANTE_SHA__ # __DANTE_VERSION__' line (found {n})"))
+    m = re.search(r"^\s*caller_version:\s*([0-9]+)\s*(#.*)?$", text, re.M)
+    rw = root / RUN_WORKFLOW
+    r = re.search(r"^\s*CALLER_VERSION:\s*['\"]?([0-9]+)['\"]?\s*(#.*)?$", rw.read_text(errors="replace"), re.M) \
+        if rw.is_file() else None
+    if not m or not r or m.group(1) != r.group(1):
+        out.append(("BAD_TEMPLATE", TEMPLATE, f"caller_version {m.group(1) if m else '?'} != CALLER_VERSION "
+                                              f"{r.group(1) if r else '?'} in {RUN_WORKFLOW}"))
 
 
 FENCE = re.compile(r"^```(\w+)[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)

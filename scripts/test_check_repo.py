@@ -169,6 +169,35 @@ class CheckRepoTest(unittest.TestCase):
         bad = ok.replace("  - x", "  - nope")
         self.assertEqual(kinds(check(make_repo({"agents/dev.md": bad}), None)), ["UNKNOWN_SKILL"])
 
+    RUN_YML = "on:\n  workflow_call:\nenv:\n  CALLER_VERSION: 1\njobs: {}\n"
+    USES = "    uses: o/dante-ai/.github/workflows/dante-run.yml@__DANTE_SHA__ # __DANTE_VERSION__\n"
+    TEMPLATE = "jobs:\n  dante:\n" + USES + "    with:\n      caller_version: 1\n"
+
+    def tpl(self, template, run=None):
+        return check(make_repo({".github/workflows/dante-run.yml": run or self.RUN_YML,
+                                "templates/workflows/dante.yml": template}), None)
+
+    def test_template_valid(self):
+        self.assertEqual(self.tpl(self.TEMPLATE), [])
+
+    def test_template_missing_placeholder(self):
+        self.assertEqual(kinds(self.tpl(self.TEMPLATE.replace(" # __DANTE_VERSION__", ""))), ["BAD_TEMPLATE"])
+        self.assertEqual(kinds(self.tpl(self.TEMPLATE.replace("__DANTE_SHA__", "abc"))), ["BAD_TEMPLATE"])
+        self.assertEqual(kinds(self.tpl(self.TEMPLATE + self.USES)), ["BAD_TEMPLATE"])
+
+    def test_template_caller_version_mismatch(self):
+        self.assertEqual(kinds(self.tpl(self.TEMPLATE.replace("caller_version: 1", "caller_version: 2"))),
+                         ["BAD_TEMPLATE"])
+        self.assertEqual(kinds(self.tpl(self.TEMPLATE, self.RUN_YML.replace("CALLER_VERSION: 1\n", ""))),
+                         ["BAD_TEMPLATE"])
+
+    def test_template_version_with_comments(self):
+        run = self.RUN_YML.replace("CALLER_VERSION: 1", "CALLER_VERSION: 1 # bump when the caller changes")
+        self.assertEqual(self.tpl(self.TEMPLATE.replace("caller_version: 1", "caller_version: 1 # v"), run), [])
+
+    def test_template_absent_ok(self):
+        self.assertEqual(check(make_repo({".github/workflows/dante-run.yml": self.RUN_YML}), None), [])
+
 
 if __name__ == "__main__":
     unittest.main()
