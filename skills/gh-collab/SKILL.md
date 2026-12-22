@@ -6,8 +6,8 @@ description: All GitHub I/O and text redaction for a dante run. Use only when th
 # gh-collab
 
 The only path between a dante run and GitHub. **Mode:** Actions when `GITHUB_ACTIONS=true`, else **local**.
-In local mode no operation writes to GitHub: every write becomes chat output. The Actions mode is built later
-(design step 3); until then, act as local even in Actions and say so.
+In local mode no operation writes to GitHub: every write becomes chat output. In Actions mode the writes go
+through `gh_ops.py` (below), never through hand-built `gh` write commands.
 
 Roles may use only `read-issue`. Everything else is for the orchestrator.
 
@@ -31,8 +31,18 @@ Copy each given file into `<dir>attachments/`, with its name redacted (`redact` 
 copy failure becomes an open question, never a stop. Local chat images: ask the user for the file paths
 (design SP-35 is pending), then copy those.
 
-### `post <kind> <text>` · `label <stage>` · `pr <…>`
+### `post <kind> <text>` · `label <stage>` · `ensure-dante` · `pr <…>`
 - **Local:** print `<text>` to the chat under a heading `dante · <kind> · <id>`. Labels and PRs: print what
   would be set or opened, and write nothing to GitHub. A PR is opened only if the user asks.
+- **Actions:** write the text with the Write tool to `$RUNNER_TEMP/dante-post-<kind>.md`, then run
+  `python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/gh-collab/scripts/gh_ops.py" <op> --repo "$GITHUB_REPOSITORY" --issue <n> …`:
+  - `post --kind <plan|questions|status|stopped> --id <n> --body-file <file> [--update]`. Use `--update` for
+    the plan, so one plan comment is edited in place. The script adds the hidden marker
+    `<!-- dante:<kind>:<n> -->` and edits only a comment that dante itself wrote.
+  - `label --stage <none|needs-input|awaiting-approval|building|in-review>` after every stage change
+    (`planning` → `none`). It creates missing labels and keeps at most one stage label.
+  - `ensure-dante`, when a `/dante` comment started the run on an unlabeled issue.
+  - `pr`: not in this build in Actions (design step 3(b)); say so.
+  A failing `gh_ops.py` (exit ≠ 0) stops the operation: report its stderr line, never retry by hand.
 - **Never** start an output line with `/dante`; quote commands mid-sentence in backticks.
 - Post summaries and links, never whole artifacts.
