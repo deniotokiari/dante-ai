@@ -262,7 +262,8 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 ### Start (on approve)
 
 1. Set `stage: building`; set every open orchestrator `Q-n` row that holds a `default:` to `default-accepted`;
-   add a `runs` line ("build"); commit (`dante(<id>): approved`).
+   add a `runs` line ("build"); commit (`dante(<id>): approved`). In Actions mode, push and run `gh-collab`
+   `label --stage building` now, before any DEV dispatch.
 2. **Sync:** `git merge <default> -m "dante(<id>): sync <default>" -m "Dante-Run: <id>"` into `dante/<id>`
    (merge, never rebase; the message keeps the commit rule). On a conflict outside
    `<dir>`, dispatch DEV with the conflict list; if DEV doesn't return `done`, handle it as a role result (below).
