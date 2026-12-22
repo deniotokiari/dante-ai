@@ -1,0 +1,187 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import dante_resolve as r  # noqa: E402
+
+REPO = "o/target"
+
+
+def writer(login):
+    return True
+
+
+def non_writer(login):
+    return False
+
+
+def boom(login):
+    raise RuntimeError("api down")
+
+
+def no_pr(n):
+    raise AssertionError("pr_head must not be called")
+
+
+def sender(login="alice", kind="User"):
+    return {"login": login, "type": kind}
+
+
+def issue(number=12, labels=("dante",), state="open", pr=False):
+    d = {"number": number, "state": state, "labels": [{"name": n} for n in labels]}
+    if pr:
+        d["pull_request"] = {"url": "x"}
+    return d
+
+
+def comment_event(body, **kw):
+    return {"action": "created", "comment": {"body": body}, "issue": issue(**kw), "sender": sender()}
+
+
+def decide(name, event, is_writer=writer, pr_head=no_pr):
+    return r.decide(name, event, REPO, is_writer, pr_head)
+
+
+def res(run, id="", cleanup=False, reason=None):
+    d = {"run": run, "id": id, "cleanup": cleanup}
+    if reason is not None:
+        d["reason"] = reason
+    return d
+
+
+class Decide(unittest.TestCase):
+    def check(self, got, want):
+        if "reason" not in want:
+            got = {k: v for k, v in got.items() if k != "reason"}
+        self.assertEqual(got, want)
+
+    def test_label_dante_by_writer(self):
+        e = {"action": "labeled", "label": {"name": "dante"}, "issue": issue(), "sender": sender()}
+        self.check(decide("issues", e), res(True, "12"))
+
+    def test_label_other(self):
+        e = {"action": "labeled", "label": {"name": "bug"}, "issue": issue(), "sender": sender()}
+        self.check(decide("issues", e), res(False, reason="not the dante label"))
+
+    def test_unlabel_dante_by_writer(self):
+        e = {"action": "unlabeled", "label": {"name": "dante"}, "issue": issue(labels=()), "sender": sender()}
+        self.check(decide("issues", e), res(False, "12", cleanup=True))
+
+    def test_bot_sender(self):
+        e = {"action": "labeled", "label": {"name": "dante"}, "issue": issue(), "sender": sender("x[bot]", "Bot")}
+
+        def never(login):
+            raise AssertionError("is_writer must not be called for a bot")
+
+        self.check(decide("issues", e, is_writer=never), res(False, reason="bot sender"))
+
+    def test_non_writer(self):
+        self.check(decide("issue_comment", comment_event("hi"), is_writer=non_writer),
+                   res(False, reason="not a writer"))
+
+    def test_permission_error(self):
+        self.check(decide("issue_comment", comment_event("hi"), is_writer=boom),
+                   res(False, reason="not a writer"))
+
+    def test_comment_on_dante_issue(self):
+        self.check(decide("issue_comment", comment_event("looks good")), res(True, "12"))
+
+    def test_comment_slash_dante_start(self):
+        self.check(decide("issue_comment", comment_event("/dante fix x", labels=())), res(True, "12"))
+
+    def test_comment_slash_dante_not_line1(self):
+        self.check(decide("issue_comment", comment_event("hi\n/dante approve", labels=())), res(False))
+
+    def test_comment_quoted(self):
+        self.check(decide("issue_comment", comment_event("> /dante approve", labels=())), res(False))
+
+    def test_comment_slash_dantex_is_not_a_command(self):
+        self.check(decide("issue_comment", comment_event("/dantex go", labels=())), res(False))
+
+    def test_closed_issue(self):
+        self.check(decide("issue_comment", comment_event("hi", state="closed")), res(False))
+
+    def pr(self, ref="dante/7", repo=REPO, state="open", merged=False):
+        return lambda n: {"ref": ref, "repo": repo, "state": state, "merged": merged}
+
+    def test_pr_comment_dante_head(self):
+        e = comment_event("please fix", number=30, labels=(), pr=True)
+        self.check(decide("issue_comment", e, pr_head=self.pr()), res(True, "7"))
+
+    def test_pr_comment_rerun_head(self):
+        e = comment_event("please fix", number=30, labels=(), pr=True)
+        self.check(decide("issue_comment", e, pr_head=self.pr("dante/7-r2")), res(True, "7"))
+
+    def test_pr_local_head(self):
+        e = comment_event("please fix", number=30, labels=(), pr=True)
+        self.check(decide("issue_comment", e, pr_head=self.pr("dante/local-x")), res(False))
+
+    def test_pr_fork_head(self):
+        e = comment_event("please fix", number=30, labels=(), pr=True)
+        self.check(decide("issue_comment", e, pr_head=self.pr(repo="evil/target")), res(False))
+
+    def test_pr_merged(self):
+        e = comment_event("please fix", number=30, labels=(), pr=True)
+        self.check(decide("issue_comment", e, pr_head=self.pr(state="closed", merged=True)), res(False))
+
+    def test_pr_head_lookup_error(self):
+        def fail(n):
+            raise RuntimeError("gh failed")
+
+        e = comment_event("please fix", number=30, labels=(), pr=True)
+        self.check(decide("issue_comment", e, pr_head=fail), res(False))
+
+    def test_review_on_dante_pr(self):
+        e = {"action": "submitted", "review": {"body": "x", "state": "commented"},
+             "pull_request": {"number": 30, "state": "open", "merged": False,
+                              "head": {"ref": "dante/7", "repo": {"full_name": REPO}}},
+             "sender": sender()}
+        self.check(decide("pull_request_review", e), res(True, "7"))
+
+    def test_unknown_event(self):
+        self.check(decide("push", {"sender": sender()}), res(False))
+
+
+class Cli(unittest.TestCase):
+    def test_cli_writes_github_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            ev = d / "event.json"
+            ev.write_text(json.dumps({"action": "labeled", "label": {"name": "dante"},
+                                      "issue": issue(), "sender": sender()}))
+            stub = d / "bin"
+            stub.mkdir()
+            gh = stub / "gh"
+            gh.write_text("#!/bin/sh\necho write\n")
+            gh.chmod(0o755)
+            out = d / "out"
+            env = dict(os.environ, PATH=f"{stub}:{os.environ['PATH']}", GITHUB_EVENT_NAME="issues",
+                       GITHUB_EVENT_PATH=str(ev), GITHUB_REPOSITORY=REPO, GITHUB_OUTPUT=str(out))
+            p = subprocess.run([sys.executable, "-I", str(HERE / "dante_resolve.py")], env=env,
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(out.read_text().splitlines(), ["run=true", "id=12", "cleanup=false"])
+
+    def test_cli_malformed_event(self):
+        with tempfile.TemporaryDirectory() as d:
+            ev = Path(d) / "event.json"
+            ev.write_text("{not json")
+            env = dict(os.environ, GITHUB_EVENT_NAME="issues", GITHUB_EVENT_PATH=str(ev),
+                       GITHUB_REPOSITORY=REPO, GITHUB_OUTPUT=str(Path(d) / "out"))
+            p = subprocess.run([sys.executable, "-I", str(HERE / "dante_resolve.py")], env=env,
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2)
+
+    def test_bad_login_never_reaches_gh(self):
+        self.assertFalse(r.gh_is_writer(REPO, "a/../../x"))
+
+
+if __name__ == "__main__":
+    unittest.main()
