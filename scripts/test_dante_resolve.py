@@ -105,6 +105,10 @@ class Decide(unittest.TestCase):
     def test_comment_slash_dantex_is_not_a_command(self):
         self.check(decide("issue_comment", comment_event("/dantex go", labels=())), res(False))
 
+    def test_comment_indented_is_code_not_command(self):
+        self.check(decide("issue_comment", comment_event("    /dante approve", labels=())), res(False))
+        self.check(decide("issue_comment", comment_event("\t/dante", labels=())), res(False))
+
     def test_closed_issue(self):
         self.check(decide("issue_comment", comment_event("hi", state="closed")), res(False))
 
@@ -178,6 +182,12 @@ class Cli(unittest.TestCase):
             p = subprocess.run([sys.executable, "-I", str(HERE / "dante_resolve.py")], env=env,
                                capture_output=True, text=True)
             self.assertEqual(p.returncode, 2)
+
+    def test_emu_login_reaches_gh(self):
+        import unittest.mock as m
+        with m.patch.object(r, "_gh", return_value="write") as gh:
+            self.assertTrue(r.gh_is_writer(REPO, "jdoe_acme"))
+        gh.assert_called_once()
 
     def test_bad_login_never_reaches_gh(self):
         self.assertFalse(r.gh_is_writer(REPO, "a/../../x"))

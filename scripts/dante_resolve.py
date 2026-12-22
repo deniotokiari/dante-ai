@@ -14,14 +14,15 @@ import subprocess
 import sys
 
 WRITER_ROLES = {"admin", "maintain", "write"}
-LOGIN_RE = re.compile(r"^[A-Za-z0-9-]+(\[bot\])?$")
+LOGIN_RE = re.compile(r"^[A-Za-z0-9_-]+(\[bot\])?$")  # `_`: Enterprise Managed User logins
 HEAD_RE = re.compile(r"^dante/([0-9]+)(-r[0-9]+)?$")
 
 
 def is_command(body):
-    """Line 1 starts with `/dante` (then end or whitespace). Quotes and later lines never count."""
+    """Line 1 starts at column 0 with `/dante`, then end or whitespace. Indented (code), quoted and later
+    lines never count."""
     lines = (body or "").splitlines()
-    first = lines[0].lstrip() if lines else ""
+    first = lines[0] if lines else ""
     return first == "/dante" or (first.startswith("/dante") and first[6:7].isspace())
 
 

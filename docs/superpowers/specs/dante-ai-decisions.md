@@ -140,3 +140,7 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Post identities [SP-4] | failure and cleanup steps post with `GITHUB_TOKEN`; `SELF_LOGINS` = `claude[bot]`, `github-actions[bot]` | the action's `github_token` output (revoked when its step ends) | builder (spike) |
 | Defaults [SP-21] | `timeout_minutes: 60`, `max_turns: 150` | 2× the measured plan-only run (26 turns would stop every `feature` run) | builder |
 | actionlint gap [SP-2] | `ci.yml` ignores only `property "workflow_(repository\|sha)" is not defined` | the OIDC claim as the source (needs a token exchange in every job) | builder |
+| Cursor safety (final review) | the events step fails (exit 1) when `dante/<n>` exists without `status.md` or the cursor doesn't parse; quoted values are accepted; `artifacts_dir` is read from the CLAUDE.md dante block | treating an unreadable cursor as "no cursor" (replays every event) | builder |
+| Review-comment order (final review) | a review comment's ordering time is its review's `submitted_at`; one cursor for all kinds | a cursor per event kind (more state in `status.md`) | builder |
+| Logins (final review) | writer logins may contain `_` (Enterprise Managed Users) | rejecting them (dante would never run in EMU orgs) | builder |
+

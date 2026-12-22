@@ -33,6 +33,32 @@ class Cursor(unittest.TestCase):
     def test_parse_cursor_missing_key(self):
         self.assertIsNone(ev.parse_cursor("---\nstage: planning\n---\n"))
 
+    def test_parse_cursor_quoted(self):
+        for q in ('"', "'"):
+            text = f"---\nlast_handled_at: {q}2026-12-22T10:00:00Z 5{q}\n---\n"
+            self.assertEqual(ev.parse_cursor(text), ("2026-12-22T10:00:00Z", 5))
+
+    def test_cursor_state(self):
+        self.assertEqual(ev.cursor_state("---\nlast_handled_at:\n---\n"), ("ok", None))
+        self.assertEqual(ev.cursor_state("---\nstage: x\n---\n"), ("ok", None))
+        self.assertEqual(ev.cursor_state("---\nlast_handled_at: 2026-12-22T10:00:00Z 5\n---\n"),
+                         ("ok", ("2026-12-22T10:00:00Z", 5)))
+        self.assertEqual(ev.cursor_state("---\nlast_handled_at: yesterday\n---\n")[0], "bad")
+
+    def test_artifacts_dir_from_claude_md(self):
+        md = "# x\n<!-- dante:begin -->\nartifacts_dir: notes/dante\n<!-- dante:end -->\n"
+        self.assertEqual(ev.artifacts_dir(md), "notes/dante")
+        self.assertEqual(ev.artifacts_dir("artifacts_dir: elsewhere\n"), "docs/dante")
+        self.assertEqual(ev.artifacts_dir(None), "docs/dante")
+        self.assertEqual(ev.artifacts_dir("<!-- dante:begin -->\nartifacts_dir: ../x\n<!-- dante:end -->"), "docs/dante")
+
+    def test_review_comments_take_review_submit_time(self):
+        reviews = [{"id": 70, "submitted_at": "2026-12-22T10:05:00Z"}]
+        comments = [{"id": 71, "created_at": "2026-12-22T10:01:00Z", "pull_request_review_id": 70},
+                    {"id": 72, "created_at": "2026-12-22T10:03:00Z", "pull_request_review_id": 99}]
+        got = ev.review_comment_times(reviews, comments)
+        self.assertEqual([c["created_at"] for c in got], ["2026-12-22T10:05:00Z", "2026-12-22T10:03:00Z"])
+
     def test_parse_cursor_outside_front_matter_ignored(self):
         self.assertIsNone(ev.parse_cursor("---\nstage: x\n---\nlast_handled_at: 2026-12-22T10:00:00Z 5\n"))
 
@@ -82,7 +108,7 @@ class Select(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
-    def make_stubs(self, d, status_text, pr_list="[]"):
+    def make_stubs(self, d, status_text, pr_list="[]", branch=False):
         stub = d / "bin"
         stub.mkdir()
         comments = [
@@ -96,6 +122,8 @@ class Cli(unittest.TestCase):
         (data / "comments.json").write_text(json.dumps(comments))
         (data / "pulls.json").write_text(pr_list)
         (data / "status.md").write_text(status_text)
+        if branch:
+            (data / "branch").write_text("1")
         (stub / "gh").write_text(textwrap.dedent(f"""\
             #!{sys.executable}
             import sys
@@ -110,6 +138,8 @@ class Cli(unittest.TestCase):
             import sys
             a = sys.argv[1:]
             if a[:2] == ["rev-parse", "--show-toplevel"]: print("{d / 'work'}"); sys.exit(0)
+            if a[:2] == ["rev-parse", "--verify"]:
+                import os; sys.exit(0 if os.path.exists("{data}/branch") else 1)
             if a[:1] == ["show"]:
                 t = open("{data}/status.md").read()
                 if not t: sys.exit(128)
@@ -148,6 +178,24 @@ class Cli(unittest.TestCase):
             got = json.loads(out.read_text())
             self.assertIsNone(got["cursor"])
             self.assertEqual([e["id"] for e in got["events"]], [11, 12])
+
+    def test_cli_unparseable_cursor_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            stub = self.make_stubs(d, "---\nlast_handled_at: soon\n---\n")
+            out = d / "events.json"
+            p = self.run_cli(d, stub, out)
+            self.assertEqual(p.returncode, 1)
+            self.assertFalse(out.exists())
+
+    def test_cli_branch_without_status_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            stub = self.make_stubs(d, "", branch=True)
+            out = d / "events.json"
+            p = self.run_cli(d, stub, out)
+            self.assertEqual(p.returncode, 1)
+            self.assertFalse(out.exists())
 
     def test_out_inside_worktree_refused(self):
         with tempfile.TemporaryDirectory() as d:

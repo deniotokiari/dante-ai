@@ -23,7 +23,10 @@ from dante_resolve import gh_is_writer  # noqa: E402
 # Logins dante posts as: in-session posts use the Claude GitHub App token; the failure and cleanup steps
 # use the workflow GITHUB_TOKEN (design 7.2 SP-4).
 SELF_LOGINS = frozenset({"claude[bot]", "github-actions[bot]"})
-CURSOR_RE = re.compile(r"^last_handled_at:[ \t]*(\S+)[ \t]+([0-9]+)[ \t]*$")
+CURSOR_RE = re.compile(r"^last_handled_at:[ \t]*(['\"]?)(\S+)[ \t]+([0-9]+)\1[ \t]*$")
+KEY_RE = re.compile(r"^last_handled_at:[ \t]*(.*?)[ \t]*$")
+DIR_RE = re.compile(r"^artifacts_dir:[ \t]*(\S+)[ \t]*$", re.M)
+DEFAULT_DIR = "docs/dante"
 
 
 def parse_cursor(status_text):
@@ -36,8 +39,49 @@ def parse_cursor(status_text):
             return None
         m = CURSOR_RE.match(line)
         if m:
-            return (m.group(1), int(m.group(2)))
+            return (m.group(2), int(m.group(3)))
     return None
+
+
+def cursor_state(status_text):
+    """("ok", cursor-or-None), or ("bad", raw) when last_handled_at has a value that doesn't parse."""
+    cur = parse_cursor(status_text)
+    if cur:
+        return ("ok", cur)
+    lines = (status_text or "").splitlines()
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        m = KEY_RE.match(line)
+        if m and m.group(1).strip("'\"").strip():
+            return ("bad", m.group(1))
+    return ("ok", None)
+
+
+def artifacts_dir(claude_md):
+    """`artifacts_dir:` from the CLAUDE.md dante block (design 5.13), else docs/dante. Relative paths only."""
+    text = claude_md or ""
+    b, e = text.find("<!-- dante:begin -->"), text.find("<!-- dante:end -->")
+    if b < 0 or e < b:
+        return DEFAULT_DIR
+    m = DIR_RE.search(text[b:e])
+    d = m.group(1).strip("/") if m else ""
+    if not d or not re.fullmatch(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*", d) or ".." in d.split("/"):
+        return DEFAULT_DIR
+    return d
+
+
+def review_comment_times(reviews, comments):
+    """A review comment is ordered by its review's submitted_at (its own created_at is when it was drafted)."""
+    submitted = {r.get("id"): r.get("submitted_at") for r in reviews if r.get("submitted_at")}
+    out = []
+    for c in comments:
+        c = dict(c)
+        when = submitted.get(c.get("pull_request_review_id"))
+        if when:
+            c["created_at"] = when
+        out.append(c)
+    return out
 
 
 def _key(e):
@@ -105,8 +149,10 @@ def fetch(repo, issue):
     for pr in prs:
         n = int(pr["number"])
         raw += [_norm("pr_comment", c) for c in _gh_list(f"repos/{repo}/issues/{n}/comments?per_page=100")]
-        raw += [_norm("review", c, "submitted_at") for c in _gh_list(f"repos/{repo}/pulls/{n}/reviews?per_page=100")]
-        raw += [_norm("review_comment", c) for c in _gh_list(f"repos/{repo}/pulls/{n}/comments?per_page=100")]
+        reviews = _gh_list(f"repos/{repo}/pulls/{n}/reviews?per_page=100")
+        raw += [_norm("review", c, "submitted_at") for c in reviews]
+        comments = review_comment_times(reviews, _gh_list(f"repos/{repo}/pulls/{n}/comments?per_page=100"))
+        raw += [_norm("review_comment", c) for c in comments]
     return raw
 
 
@@ -115,7 +161,7 @@ def main(argv=None):
     ap.add_argument("--repo", required=True)
     ap.add_argument("--issue", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--artifacts-dir", default="docs/dante")
+    ap.add_argument("--artifacts-dir", help="default: artifacts_dir from the CLAUDE.md dante block, else docs/dante")
     a = ap.parse_args(argv)
     if not re.fullmatch(r"[0-9]+", a.issue) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", a.repo):
         print("events: bad --issue or --repo", file=sys.stderr)
@@ -127,8 +173,20 @@ def main(argv=None):
         if out == root or out.startswith(root + os.sep):
             print("events: --out must be outside the git work tree", file=sys.stderr)
             return 2
-    rc, status, _ = _run(["git", "show", f"origin/dante/{a.issue}:{a.artifacts_dir}/{a.issue}/status.md"])
-    cursor = parse_cursor(status) if rc == 0 else None
+    adir = a.artifacts_dir
+    if not adir:
+        rc, md, _ = _run(["git", "show", "HEAD:CLAUDE.md"])
+        adir = artifacts_dir(md if rc == 0 else None)
+    branch_rc, _, _ = _run(["git", "rev-parse", "--verify", "-q", f"refs/remotes/origin/dante/{a.issue}"])
+    rc, status, _ = _run(["git", "show", f"origin/dante/{a.issue}:{adir}/{a.issue}/status.md"])
+    if rc != 0 and branch_rc == 0:
+        print(f"events: dante/{a.issue} exists but has no {adir}/{a.issue}/status.md; refusing to replay every event",
+              file=sys.stderr)
+        return 1
+    state, cursor = cursor_state(status) if rc == 0 else ("ok", None)
+    if state == "bad":
+        print(f"events: last_handled_at does not parse ({cursor!r}); refusing to replay every event", file=sys.stderr)
+        return 1
     try:
         raw = fetch(a.repo, a.issue)
     except Exception as e:

@@ -652,7 +652,9 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   `(created_at, id)` order), not only the triggering one. The cursor moves to each event as it is handled, so an
   event posted during the run is left for the next run.
 - **Events step** (shell, before Claude): reads `last_handled_at` from `status.md` on `origin/dante/<id>`
-  (none → all events), lists every later event of the issue and its PR through `gh api`, and writes
+  (none → all events; the folder is `artifacts_dir` from the default branch's CLAUDE.md dante block; a branch
+  without `status.md`, or a cursor that doesn't parse, fails the run instead of replaying every event; a
+  review comment is ordered by its review's `submitted_at`, since its own `created_at` is its draft time), lists every later event of the issue and its PR through `gh api`, and writes
   `$RUNNER_TEMP/dante-events.json` (outside the work tree): per event its kind, id, `created_at`, author, body
   and a `writer` flag from the same collaborator-permission check as `resolve` (Trust). The orchestrator takes
   events only from that file, never from its own `gh` reads, and never decides who is a writer; events with
