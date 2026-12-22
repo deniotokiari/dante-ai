@@ -30,6 +30,8 @@ class FakeGh:
         self.calls.append((method, path, json.loads(stdin) if stdin else None, list(args)))
         for (m, prefix), answer in self.routes.items():
             if m == method and path.startswith(prefix):
+                if isinstance(answer, Seq):
+                    answer = answer.next()
                 if isinstance(answer, Exception):
                     raise answer
                 return json.dumps(answer)
@@ -37,6 +39,16 @@ class FakeGh:
 
     def writes(self):
         return [(m, p, b) for m, p, b, _ in self.calls if m != "GET"]
+
+
+class Seq:
+    """Answers in turn; the last one repeats."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def next(self):
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 
 def comment(id, login, body):
@@ -302,6 +314,132 @@ class Cli(unittest.TestCase):
     def test_self_logins_shared(self):
         import dante_events
         self.assertIs(g.SELF_LOGINS, dante_events.SELF_LOGINS)
+
+
+
+HEAD = "a" * 40
+MARK = f"<!-- dante:review:5:{HEAD} -->"
+
+
+def thread(tid, login, typename="Bot", resolved=False):
+    return {"id": tid, "isResolved": resolved, "comments": {"nodes": [{"author": {"login": login, "__typename": typename}}]}}
+
+
+def threads_answer(*nodes):
+    return {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": list(nodes)}}}}}
+
+
+class Reviews(unittest.TestCase):
+    REV = f"repos/{R}/pulls/9/reviews"
+
+    def test_review_post_comment_only(self):
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 77}})
+        res = g.review_post(gh, R, 9, 5, HEAD, "Summary", [{"path": "todo.py", "line": 12, "body": "R-1"}])
+        (m, p, body), = gh.writes()
+        self.assertEqual(body["event"], "COMMENT")
+        self.assertEqual(body["commit_id"], HEAD)
+        self.assertTrue(body["body"].endswith(MARK))
+        self.assertEqual(body["comments"], [{"path": "todo.py", "line": 12, "side": "RIGHT", "body": "R-1"}])
+        self.assertEqual(res, {"id": 77, "posted": True, "inline": 1})
+
+    def test_review_post_exists_noop(self):
+        gh = FakeGh({("GET", self.REV): [{"id": 3, "user": {"login": "claude[bot]"}, "body": "x\n\n" + MARK}]})
+        self.assertEqual(g.review_post(gh, R, 9, 5, HEAD, "S", []), {"id": 3, "posted": False, "inline": 0})
+        self.assertEqual(gh.writes(), [])
+
+    def test_review_post_marker_by_human_ignored(self):
+        gh = FakeGh({("GET", self.REV): [{"id": 3, "user": {"login": "mallory"}, "body": MARK}],
+                     ("POST", self.REV): {"id": 4}})
+        self.assertTrue(g.review_post(gh, R, 9, 5, HEAD, "S", [])["posted"])
+
+    def test_review_post_422_moves_inline_to_body(self):
+        gh = FakeGh({("GET", self.REV): [],
+                     ("POST", self.REV): Seq(RuntimeError("gh api: HTTP 422: line must be part of the diff"), {"id": 8})})
+        res = g.review_post(gh, R, 9, 5, HEAD, "Summary", [{"path": "todo.py", "line": 12, "body": "R-1 fix it"}])
+        first, second = gh.writes()
+        self.assertIn("comments", first[2])
+        self.assertNotIn("comments", second[2])
+        self.assertIn("`todo.py:12`: R-1 fix it", second[2]["body"])
+        self.assertTrue(second[2]["body"].endswith(MARK))
+        self.assertEqual(res, {"id": 8, "posted": True, "inline": 0})
+
+    def test_review_post_other_error_raises(self):
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): RuntimeError("gh api: HTTP 500")})
+        with self.assertRaises(RuntimeError):
+            g.review_post(gh, R, 9, 5, HEAD, "S", [{"path": "a", "line": 1, "body": "b"}])
+        self.assertEqual(len(gh.writes()), 1)
+
+    def run_cli(self, argv, gh):
+        old = os.environ.get("GITHUB_ACTIONS")
+        os.environ["GITHUB_ACTIONS"] = "true"
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = g.main(argv, run_gh=gh)
+        finally:
+            if old is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = old
+        return code, out.getvalue()
+
+    def test_review_comments_file_validated(self):
+        bad = [[{"line": 1, "body": "b"}], [{"path": "a", "line": "1", "body": "b"}],
+               [{"path": "a", "line": 1, "body": " "}], {"path": "a"}]
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "b.md"
+            body.write_text("S")
+            for c in bad:
+                cf = Path(d) / "c.json"
+                cf.write_text(json.dumps(c))
+                gh = FakeGh({("GET", self.REV): []})
+                code, _ = self.run_cli(["review-post", "--repo", R, "--pr", "9", "--issue", "5", "--head", HEAD,
+                                        "--body-file", str(body), "--comments-file", str(cf)], gh)
+                self.assertEqual(code, 1, c)
+                self.assertEqual(gh.writes(), [])
+
+    def test_review_post_cli_bad_head(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "b.md"
+            body.write_text("S")
+            gh = FakeGh({("GET", self.REV): []})
+            code, _ = self.run_cli(["review-post", "--repo", R, "--pr", "9", "--issue", "5", "--head", "main",
+                                    "--body-file", str(body)], gh)
+            self.assertEqual(code, 1)
+            self.assertEqual(gh.writes(), [])
+
+    def test_review_post_cli_prints(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "b.md"
+            body.write_text("S")
+            gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 77}})
+            code, out = self.run_cli(["review-post", "--repo", R, "--pr", "9", "--issue", "5", "--head", HEAD,
+                                      "--body-file", str(body)], gh)
+            self.assertEqual((code, out.split()), (0, ["77", "posted", "0"]))
+
+    def test_reply_posts_to_replies_endpoint(self):
+        gh = FakeGh({("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 90, "html_url": "u"}})
+        self.assertEqual(g.reply(gh, R, 9, 81, "fixed in abc"), {"id": 90, "html_url": "u"})
+        self.assertEqual(gh.writes(), [("POST", f"repos/{R}/pulls/9/comments/81/replies", {"body": "fixed in abc"})])
+
+    def test_resolve_threads_only_dante_started(self):
+        gh = FakeGh({("POST", "graphql"): Seq(
+            threads_answer(thread("T1", "claude"), thread("T2", "bob", "User"), thread("T3", "claude", resolved=True),
+                           thread("T4", "claude", "User")),
+            {"data": {"resolveReviewThread": {"thread": {"isResolved": True}}}})})
+        self.assertEqual(g.resolve_threads(gh, R, 9), 1)
+        muts = [b for m, p, b in gh.writes() if "resolveReviewThread" in b["query"]]
+        self.assertEqual([b["variables"]["id"] for b in muts], ["T1"])
+        q = gh.writes()[0][2]
+        self.assertEqual(q["variables"], {"owner": "o", "name": "t", "number": 9})
+
+    def test_review_texts_never_on_command_line(self):
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 1},
+                     ("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 2}})
+        g.review_post(gh, R, 9, 5, HEAD, "SECRET-BODY", [{"path": "a", "line": 1, "body": "SECRET-INLINE"}])
+        g.reply(gh, R, 9, 81, "SECRET-REPLY")
+        for _, _, _, args in gh.calls:
+            self.assertFalse(any("SECRET" in a for a in args), args)
 
 
 if __name__ == "__main__":

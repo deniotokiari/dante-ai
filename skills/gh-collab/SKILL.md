@@ -53,6 +53,17 @@ copy failure becomes an open question, never a stop. Local chat images: ask the 
     issue title; write it to its own file, never on the command line.
   - `pr-ready` takes `--pr` **instead of** `--issue`: `python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/gh-collab/scripts/gh_ops.py"
     pr-ready --repo "$GITHUB_REPOSITORY" --pr <number>`. It marks the PR ready for review (no-op if it already is).
+  - Review operations take `--pr` (only `review-post` also takes `--issue`); each is a full command line of
+    the same `python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/gh-collab/scripts/gh_ops.py" <op> --repo "$GITHUB_REPOSITORY"` form:
+    - `review-post --pr <pr> --issue <n> --head <full sha> --body-file <file> [--comments-file <json>]` posts
+      dante's **COMMENT** review (never approve, never request changes) for that head, once: a second call for
+      the same head prints `exists`. Body from `templates/review-body.md`. The comments file is a JSON list of
+      `{"path", "line", "body"}`, one per **blocking** `R-n` at its `file:line`; lines GitHub refuses (outside
+      the diff) move into the body. Prints `<review id> posted|exists <inline count>`.
+    - `reply --pr <pr> --comment-id <thread root id> --body-file <file>` replies in a review thread (the
+      event's `in_reply_to`).
+    - `resolve-threads --pr <pr>` resolves the open threads that dante started; a human's thread stays, even
+      with a dante reply. Prints how many it resolved.
   A failing `gh_ops.py` (exit ≠ 0) stops the operation: report its stderr line, never retry by hand.
 - **Never** start an output line with `/dante`; quote commands mid-sentence in backticks.
 - Post summaries and links, never whole artifacts.

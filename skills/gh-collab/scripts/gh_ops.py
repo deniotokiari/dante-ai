@@ -11,6 +11,10 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
   gh_ops.py pr-open --repo R --issue N --base B --title-file T --body-file F   (prints: <number> <url> created|updated)
   gh_ops.py pr-ready --repo R --pr N
   gh_ops.py pr-state --repo R --issue N   (prints: none|open|merged|closed <number or ->)
+  gh_ops.py review-post --repo R --pr N --issue I --head SHA --body-file F [--comments-file J]
+                                                     (prints: <review id> posted|exists <inline count>)
+  gh_ops.py reply --repo R --pr N --comment-id C --body-file F
+  gh_ops.py resolve-threads --repo R --pr N   (prints: <threads resolved>)
 """
 import argparse
 import json
@@ -164,6 +168,79 @@ def pr_ready(run_gh, repo, number):
     _send(run_gh, "POST", "graphql", {"query": READY_MUTATION, "variables": {"id": p["node_id"]}})
 
 
+# GraphQL shows a bot's login without the "[bot]" suffix (spike SP-20); the type must be Bot too, since a
+# human account could be named "claude".
+THREAD_LOGINS = frozenset({"claude"})
+
+THREADS_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) "
+                 "{ pullRequest(number: $number) { reviewThreads(first: 100) { nodes { id isResolved "
+                 "comments(first: 1) { nodes { author { login __typename } } } } } } } }")
+RESOLVE_MUTATION = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
+
+
+def review_post(run_gh, repo, pr, issue, head, text, comments):
+    """Post dante's COMMENT review for `head` (never APPROVE or REQUEST_CHANGES), once per head. Inline comments
+    that GitHub refuses (HTTP 422: a line outside the diff) move into the body, so no finding is lost."""
+    mark = f"<!-- dante:review:{int(issue)}:{head} -->"
+    path = f"repos/{repo}/pulls/{int(pr)}/reviews"
+    for r in _get_list(run_gh, f"{path}?per_page=100"):
+        if (r.get("user") or {}).get("login") in PLAN_LOGINS and (r.get("body") or "").rstrip().endswith(mark):
+            return {"id": int(r["id"]), "posted": False, "inline": 0}
+    body = f"{text.rstrip()}\n\n{mark}"
+    payload = {"event": "COMMENT", "commit_id": head, "body": body}
+    if comments:
+        payload["comments"] = [{"path": c["path"], "line": int(c["line"]), "side": "RIGHT", "body": c["body"]}
+                               for c in comments]
+        try:
+            res = json.loads(_send(run_gh, "POST", path, payload))
+            return {"id": int(res["id"]), "posted": True, "inline": len(comments)}
+        except RuntimeError as e:
+            if "HTTP 422" not in str(e):
+                raise
+        moved = "\n".join(f"- `{c['path']}:{int(c['line'])}`: {c['body']}" for c in comments)
+        payload = {"event": "COMMENT", "commit_id": head,
+                   "body": f"{text.rstrip()}\n\n**Blocking findings** (lines outside the diff):\n{moved}\n\n{mark}"}
+    res = json.loads(_send(run_gh, "POST", path, payload))
+    return {"id": int(res["id"]), "posted": True, "inline": 0}
+
+
+def reply(run_gh, repo, pr, comment_id, text):
+    """Reply in the review thread whose root comment is `comment_id`."""
+    res = json.loads(_send(run_gh, "POST", f"repos/{repo}/pulls/{int(pr)}/comments/{int(comment_id)}/replies",
+                           {"body": text}))
+    return {"id": int(res["id"]), "html_url": res.get("html_url", "")}
+
+
+def resolve_threads(run_gh, repo, pr):
+    """Resolve open threads that dante started. A human's thread is never touched, even with a dante reply."""
+    owner, name = repo.split("/")
+    data = json.loads(_send(run_gh, "POST", "graphql", {"query": THREADS_QUERY,
+                                                       "variables": {"owner": owner, "name": name, "number": int(pr)}}))
+    nodes = data["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    done = 0
+    for t in nodes:
+        first = (t.get("comments") or {}).get("nodes") or [{}]
+        author = first[0].get("author") or {}
+        if t.get("isResolved") or author.get("__typename") != "Bot" or author.get("login") not in THREAD_LOGINS:
+            continue
+        _send(run_gh, "POST", "graphql", {"query": RESOLVE_MUTATION, "variables": {"id": t["id"]}})
+        done += 1
+    return done
+
+
+def _comments_file(path):
+    with open(path, encoding="utf-8") as f:
+        items = json.load(f)
+    if not isinstance(items, list):
+        raise ValueError("--comments-file must hold a JSON list")
+    for c in items:
+        if not (isinstance(c, dict) and isinstance(c.get("path"), str) and c["path"].strip()
+                and type(c.get("line")) is int and c["line"] > 0
+                and isinstance(c.get("body"), str) and c["body"].strip()):
+            raise ValueError(f"bad inline comment {c!r}: needs path, line (int) and body")
+    return items
+
+
 def _real_gh(args, stdin=None):
     p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
     if p.returncode != 0:
@@ -174,13 +251,21 @@ def _real_gh(args, stdin=None):
 def main(argv=None, run_gh=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state"):
+    for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state", "review-post",
+                 "reply", "resolve-threads"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
-        if name == "pr-ready":
+        if name in ("pr-ready", "review-post", "reply", "resolve-threads"):
             s.add_argument("--pr", required=True, type=int)
-        else:
+        if name not in ("pr-ready", "reply", "resolve-threads"):
             s.add_argument("--issue", required=True, type=int)
+        if name == "review-post":
+            s.add_argument("--head", required=True)
+            s.add_argument("--body-file", required=True)
+            s.add_argument("--comments-file")
+        if name == "reply":
+            s.add_argument("--comment-id", required=True, type=int)
+            s.add_argument("--body-file", required=True)
         if name == "pr-open":
             s.add_argument("--base", required=True)
             s.add_argument("--title-file", required=True)
@@ -221,6 +306,19 @@ def main(argv=None, run_gh=None):
             print(res["number"], res["html_url"], "created" if res["created"] else "updated")
         elif a.cmd == "pr-ready":
             pr_ready(gh, a.repo, a.pr)
+        elif a.cmd == "review-post":
+            if not re.fullmatch(r"[0-9a-f]{40}", a.head):
+                raise ValueError("--head must be a full commit SHA")
+            comments = _comments_file(a.comments_file) if a.comments_file else []
+            with open(a.body_file, encoding="utf-8") as f:
+                res = review_post(gh, a.repo, a.pr, a.issue, a.head, f.read(), comments)
+            print(res["id"], "posted" if res["posted"] else "exists", res["inline"])
+        elif a.cmd == "reply":
+            with open(a.body_file, encoding="utf-8") as f:
+                res = reply(gh, a.repo, a.pr, a.comment_id, f.read())
+            print(res["html_url"])
+        elif a.cmd == "resolve-threads":
+            print(resolve_threads(gh, a.repo, a.pr))
         elif a.cmd == "pr-state":
             state, number = pr_state(gh, a.repo, a.issue)
             print(state, number if number is not None else "-")
