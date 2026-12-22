@@ -8,6 +8,9 @@ description: dante DEV handling of a findings list (QA-n, R-n or review threads)
 Input: a findings list from the orchestrator, either the blocking `QA-n` from `<dir>qa-report.md`, `R-n` from
 `<dir>review.md`, or PR review threads.
 
+For PR review events the `<id>` is the one given at the start of each line (a review comment's thread
+root, or the event id); several comments in one thread share one `replies:` entry.
+
 For each item, choose one and record it in `replies:` as `<id>: <outcome>`:
 - **fix**: reproduce the finding first (a failing test where possible), fix it, and run the tests. Commit
   with a follow-up commit (never amend or rebase); the body ends with the git trailer line `Dante-Run: <id>`, in one final block with any other trailers (e.g. `Co-Authored-By`; no blank line between them). Reply `fixed in <sha>`.
