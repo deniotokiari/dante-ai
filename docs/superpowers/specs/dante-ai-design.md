@@ -1,12 +1,12 @@
 ---
 status: active
 owner_area: [.claude-plugin/, skills/, agents/, commands/, templates/, evals/, scripts/, .github/, .claude/skills/dante-audit/]
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # dante-ai — Design
 
-Status: active, rev 9 · Date: 2026-12-21 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 10 · Date: 2026-12-22 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -137,7 +137,9 @@ commands/
 scripts/
   automerge_gate.py      # deterministic auto-merge gate (5.12); python3 stdlib + gh; run from the pinned dante-ai checkout
   test_automerge_gate.sh # table test of the gate on canned gh output
-  check_repo.py          # dante-ai's own deterministic checks (5.9): manifests, frontmatter, version vs tag
+  check_repo.py          # dante-ai's own deterministic checks (5.9): manifests, frontmatter, version vs tag, caller template
+  dante_resolve.py       # the resolve job (5.6): sender trust, event filters, <id>; writes run/id/cleanup outputs
+  dante_events.py        # the events step (5.6): events after the cursor with a writer flag; SELF_LOGINS lives here
 templates/               # files written into target repos only
   workflows/dante.yml    # thin caller (5.6); SHA + version filled in by /dante:init
   actions/dante-setup/action.yml   # setup composite skeleton (CI-copy rule fills it)
@@ -167,7 +169,8 @@ docs/
 - Each role = a subagent (isolated context, own tool limits) that loads its role skills via `skills:`
   frontmatter (`SP-8`). Skill descriptions restrict them to dante runs.
 - The orchestrator invokes role subagents in sequence and passes artifact file paths between them.
-- Label names and colors live in `gh-collab` (no labels file).
+- Label names and colors live in `gh-collab` (no labels file): `skills/gh-collab/scripts/gh_ops.py`, which also
+  posts dante's marker comments in Actions mode. Built so far under `templates/`: `workflows/dante.yml`.
 
 ### 5.2 Roles
 
@@ -560,8 +563,9 @@ plans against the merged code of the slices it depends on. Locally, slices are r
   Front-matter: `dante_version`, `pipeline`, `reason`, `stage` (planning | needs-input | awaiting-approval |
   building | in-review | done), `roles_done[]`, `skipped[]` (roles or sub-steps such as `stitch`, with
   reasons), `pr`, `qa_round`, `review_round`, `automerge` (`off | armed | refused: <reason> | disarmed:
-  <reason>`, written from the gate's output on the next run), `last_handled_at` (cursor: `created_at` and id
-  of the last event actually handled, never the wall clock; 5.6), `parent`, `branch` (when not `dante/<id>`),
+  <reason>`, written from the gate's output on the next run), `last_handled_at` (cursor:
+  `<created_at ISO-8601 Z> <event id>`, e.g. `2026-12-22T10:00:00Z 3712345678`, of the last event actually
+  handled, never the wall clock; empty = none; 5.6), `parent`, `branch` (when not `dante/<id>`),
   `runs[]` (one line per run: run id, date, turns, cost or tokens as the action reports them). Body:
   question table `Q-n | from | to | question | answer | status`, deviations log. Readers tolerate missing
   optional fields. `done` is derived from GitHub (merged PR), not committed: merges happen outside runs, so the
@@ -648,7 +652,9 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   `(created_at, id)` order), not only the triggering one. The cursor moves to each event as it is handled, so an
   event posted during the run is left for the next run.
 - **Events step** (shell, before Claude): reads `last_handled_at` from `status.md` on `origin/dante/<id>`
-  (none → all events), lists every later event of the issue and its PR through `gh api`, and writes
+  (none → all events; the folder is `artifacts_dir` from the default branch's CLAUDE.md dante block; a branch
+  without `status.md`, or a cursor that doesn't parse, fails the run instead of replaying every event; a
+  review comment is ordered by its review's `submitted_at`, since its own `created_at` is its draft time), lists every later event of the issue and its PR through `gh api`, and writes
   `$RUNNER_TEMP/dante-events.json` (outside the work tree): per event its kind, id, `created_at`, author, body
   and a `writer` flag from the same collaborator-permission check as `resolve` (Trust). The orchestrator takes
   events only from that file, never from its own `gh` reads, and never decides who is a writer; events with
@@ -688,7 +694,18 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   (5.12). It never checks out or runs target code and trusts no file from the `run` job's runner: it reads
   the PR, artifacts and diff through `gh api`. Its token: `SP-25` (fallback `GITHUB_TOKEN` with
   `pull-requests: write`).
-- **Failure step:** `if: failure()` shell step in `run` comments "run stopped: <reason>; comment to resume"
+- **Action inputs** (step 3(a), spike `SP-12`): `prompt: "/dante:run #<id>"`, `claude_args: --plugin-dir
+  $RUNNER_TEMP/dante-plugin --max-turns <max_turns>`, `claude_code_oauth_token` / `anthropic_api_key` from the
+  passed secrets; the plugin is fetched with `git fetch --depth 1 <workflow_repository> <workflow_sha>`
+  (`actions/checkout` can't write outside the workspace). A `Credential` step fails the run when neither secret
+  is set. Job permissions: `resolve` `contents: read`, `issues: write`, `pull-requests: read`; `run`
+  `contents/issues/pull-requests: write` + `id-token: write` (the action's OIDC token exchange, `SP-9`).
+- **Identities** (`SP-4`): in-session posts and commits are `claude[bot]` (commits link to
+  `github-actions[bot]`); the action revokes its token when its step ends, so the failure step and the cleanup
+  post with the workflow `GITHUB_TOKEN`, as `github-actions[bot]`.
+- **Approve in 3(a):** until build step 3(b), a bare `/dante approve` posts a `status` comment ("run
+  `/dante:approve <n>` locally to build") and the stage stays `awaiting-approval`.
+- **Failure step:** `if: failure() || cancelled()` (a timeout cancels the job) shell step in `run` comments "run stopped: <reason>; comment to resume"
   with a link to the run and sets `dante:needs-input` (a signal for humans; the next run rewrites labels from `status.md`). Real
   failures only: non-writer events never reach `run`.
 - **Release tag job** `[post-v0: step 5]` (plain shell, no Claude): on `pull_request: closed` when merged, head ref `dante/*`,
@@ -837,7 +854,8 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
 - SemVer; the version lives only in `plugin.json`, and `ci.yml` checks on the tag that `plugin.json` and the
   git tag agree. `marketplace.json` pins the plugin `source` to the release tag: each release PR bumps it
   (the same PR as `plugin.json`), so `/plugin install` and `/plugin update` serve only released code.
-- **Canary before each tag** `[post-v0: step 5]`: a sandbox target repo (owned by the maintainer, no real users) has its caller
+- **Canary before each tag** `[post-v0: step 5]`: a sandbox target repo (owned by the maintainer, no real users;
+  `deniotokiari/dante-sandbox`, private, also the step-3 build target) has its caller
   pinned to the release PR's head SHA. A smoke checklist, part of the release PR body, runs there: label → plan → `/dante approve`
   → draft PR → QA/REVIEWER → COMMENT review → one human review comment → fix push (→ gate, from step 7).
   The tag is cut only when it passes; the result is linked in the release PR. Releases go through dante's own `release` pipeline once it exists (build step 5); earlier tags are cut by hand. No moving `v1` tag is
@@ -998,7 +1016,9 @@ themselves and follow the project's convention.
 
 **Comments** (5.6): the `/dante [text]` and `/dante approve` verbs (line 1 only); closed options `retry`,
 `re-plan`, `stop`, `more`; everything else, including `/dante fix ci` from the ready comment, is free text.
-Hidden marker `<!-- dante:<kind>:<id> -->` on dante's own comments.
+Hidden marker `<!-- dante:<kind>:<id> -->` as the last line of dante's own comments, `kind` in
+`plan|questions|status|stopped|cleanup`. It counts only on a comment by a `SELF_LOGINS` login
+(`claude[bot]`, `github-actions[bot]`; one definition, in `scripts/dante_events.py`). Cursor format: 5.5.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
 
@@ -1019,7 +1039,9 @@ branch): the old-run-folders rule, `artifacts_dir:`, `prompt_paths:`, `stitch:` 
 - Exact classification heuristics inside the orchestrator (start simple; evals tune it).
 - Exact tool allow-lists per role subagent, following the "Tools" lines in 5.2.
 - Fixture repos' content and the initial 3–5 eval cases.
-- Default `timeout-minutes` / `--max-turns` values (set from the spike's measured `feature` run, `SP-21`).
+- Default `timeout-minutes` / `--max-turns` values: set in step 3(a) to `timeout_minutes: 60`, `max_turns: 150`
+  (a plan-only `quick-fix` run took 13 turns and 53 s; a local `feature` run's main session used up to 150
+  turns). Revisit with a measured Actions `feature` run (`SP-21`).
 - The default `model:` per role subagent (a cheaper model where evals show no loss).
 - `redact.py`'s pattern list (common provider token prefixes, private key blocks, `key=value` secrets).
 - The orchestrator's decline heuristics and the wording of the comment classification (resume / change /
@@ -1113,27 +1135,27 @@ scratch run.
 
 | ID | Question | Decides | Fallback if no | Step | Result |
 |---|---|---|---|---|---|
-| SP-1 | A thin caller can call `dante-run.yml` cross-repo with explicit secrets and caller-declared `permissions:` | 5.6 Workflow | none: re-plan the delivery (the copied workflow was rejected in rev 3, decision log) | 0 | |
-| SP-2 | `job.workflow_repository` / `job.workflow_sha` let `run` check out the plugin at the called commit into `$RUNNER_TEMP/dante-plugin` | 5.6 One pin | the OIDC `job_workflow_sha` claim | 0 | |
-| SP-3 | `uses: ./.github/actions/dante-setup` in the called workflow resolves to the caller repo | 5.6 `run`, 5.8 CI-copy rule | none: re-plan setup | 0 | |
-| SP-4 | In agent mode, `git push` to `dante/*` and `gh pr create` work with the App token | 5.2 Single writer, 5.4 | none: re-plan | 0 | |
+| SP-1 | A thin caller can call `dante-run.yml` cross-repo with explicit secrets and caller-declared `permissions:` | 5.6 Workflow | none: re-plan the delivery (the copied workflow was rejected in rev 3, decision log) | 0 | yes (2026-12-22, sandbox run 51096995191): `deniotokiari/dante-sandbox` calls `dante-run.yml` cross-repo with explicit `secrets:` and caller `permissions:`; the secret arrives |
+| SP-2 | `job.workflow_repository` / `job.workflow_sha` let `run` check out the plugin at the called commit into `$RUNNER_TEMP/dante-plugin` | 5.6 One pin | the OIDC `job_workflow_sha` claim | 0 | yes (2026-12-22, run 51096995191): `job.workflow_repository` / `job.workflow_sha` give the called repo and pinned SHA (the OIDC claim agrees). `actions/checkout` can't write outside the workspace, so the plugin is fetched with `git fetch --depth 1 <repo> <sha>` into `$RUNNER_TEMP/dante-plugin`; actionlint 1.7.12 needs an ignore for `job.workflow_*` |
+| SP-3 | `uses: ./.github/actions/dante-setup` in the called workflow resolves to the caller repo | 5.6 `run`, 5.8 CI-copy rule | none: re-plan setup | 0 | yes (2026-12-22, run 51096995191): the caller's `./.github/actions/dante-setup` ran |
+| SP-4 | In agent mode, `git push` to `dante/*` and `gh pr create` work with the App token | 5.2 Single writer, 5.4 | none: re-plan | 0 | push yes (run 51097037337); comments from inside the session work, as `claude[bot]` (run 51098697819). The action's `github_token` output is revoked when its step ends: post-action steps use the workflow `GITHUB_TOKEN` (`github-actions[bot]`). `gh pr create`: in 3(b) |
 | SP-5 | The App token can't push `.github/workflows/**` | 5.2 DEVOPS workflow files | if it can: keep the `ci/` rule anyway (5.2) | 0 | |
-| SP-6 | The action's built-in write-access and bot checks apply, and `prompt:` mode ignores `trigger_phrase` | 5.6 Trust | `resolve` alone is the check (it already is) | 0 | |
+| SP-6 | The action's built-in write-access and bot checks apply, and `prompt:` mode ignores `trigger_phrase` | 5.6 Trust | `resolve` alone is the check (it already is) | 0 | yes (2026-12-22, run 51097147610): the action logs "Actor has write access" in prompt mode; `trigger_phrase` is ignored |
 | SP-7 | Issue images (incl. private-repo attachments) download in agent mode | 5.2 gh-collab attachments | download failure → open question (5.2) | 0 | |
 | SP-8 | Plugin subagents load skills through `skills:` frontmatter, and how they name namespaced plugin skills | 5.1 | not decided: choose at the spike | 0 | yes (2026-12-20, `claude` 2.1.353): `skills: <name>` and `skills: <plugin>:<name>` both preload the skill into the subagent's starting context with its base directory; dante uses the bare name |
-| SP-9 | The exact `permissions:` each job needs (incl. `actions: write`) | 5.6 Permissions | — (measured) | 0 | |
+| SP-9 | The exact `permissions:` each job needs (incl. `actions: write`) | 5.6 Permissions | — (measured) | 0 | `run` needs `contents: write`, `issues: write`, `pull-requests: write`, `id-token: write` (without `id-token` the action can't get its app token: run 51097028972); `resolve`: `contents: read`, `issues: write`, `pull-requests: read` |
 | SP-10 | The App token outlives a >60-min run (installation tokens last 1 h) | 5.6 `run` | split the run at the draft PR | 0 | |
 | SP-11 | The PR's author can post a COMMENT review on its own PR | 5.4 PR review | not decided: choose at the spike | 0 | |
-| SP-12 | `claude-code-action` loads the plugin from the checkout and runs `/dante:run` from `prompt:` | 5.6 `run` | none: re-plan | 0 | |
-| SP-13 | `needs.resolve.outputs` works in job-level `concurrency` | 5.6 Concurrency | none in design: re-plan the grouping | 0 | |
-| SP-14 | Settings, `.mcp.json` or `CLAUDE.md` reload after a mid-run `git checkout` | 5.6 Config from the branch | if they do: load settings only from plugin and user scope | 0 | |
+| SP-12 | `claude-code-action` loads the plugin from the checkout and runs `/dante:run` from `prompt:` | 5.6 `run` | none: re-plan | 0 | yes (2026-12-22, run 51097037337): `prompt: /dante:run #<n>`, `claude_args: --plugin-dir $RUNNER_TEMP/dante-plugin --max-turns <n>`; the orchestrator planned, committed and pushed `dante/<n>` |
+| SP-13 | `needs.resolve.outputs` works in job-level `concurrency` | 5.6 Concurrency | none in design: re-plan the grouping | 0 | yes (2026-12-22, runs 51096995191/51097018289): two runs of one id serialize |
+| SP-14 | Settings, `.mcp.json` or `CLAUDE.md` reload after a mid-run `git checkout` | 5.6 Config from the branch | if they do: load settings only from plugin and user scope | 0 | no reload (2026-12-22, run 51097045697): after a mid-run checkout the branch's `CLAUDE.md` was not in context |
 | SP-15 | Dependabot bumps a SHA-pinned reusable-workflow `uses:` and its `# vX.Y.Z` comment, and the `allow:` name for it | 5.11 Upgrades | none in design: re-plan upgrades | 0 (confirmed in 5) | |
 | SP-16 | A reply in an existing review thread fires `pull_request_review` | 5.6 Triggers | add `pull_request_review_comment: [created]` | 0 | |
 | SP-17 | App-token pushes satisfy "require signed commits" | 5.8 init warnings | init warns (it already does) | 0 | |
 | SP-18 | `claude plugin eval` runs multi-invocation cases (resume, scripted replies) with mechanical checks | 5.9 Runner | `evals/run.sh` | 0 || no (2026-12-21, `claude` 2.1.353): one prompt per case; `context.history_file` resumes a recorded transcript, not state across fresh sessions → `evals/run.sh` |
-| SP-19 | The action reports usage (turns, cost) for `runs[]`, and where its execution log is | 5.5 `runs[]`, 5.6 `run` | tokens only / no cost line | 0 | |
+| SP-19 | The action reports usage (turns, cost) for `runs[]`, and where its execution log is | 5.5 `runs[]`, 5.6 `run` | tokens only / no cost line | 0 | yes (2026-12-22): the `execution_file` output's `result` item has `num_turns`, `duration_ms`, `total_cost_usd`; uploaded as an artifact |
 | SP-20 | The App token can resolve review threads (GraphQL `resolveReviewThread`) | 5.4, 5.2 gh-collab | threads stay open for the human | 0 | |
-| SP-21 | Turns, minutes and cost of one real `feature` run | §6 defaults | — (measured) | 0 | |
+| SP-21 | Turns, minutes and cost of one real `feature` run | §6 defaults | — (measured) | 0 | partial (2026-12-22, run 51097037337): a plan-only `quick-fix` run took 13 main-session turns, 53 s, $0.17; defaults set to `max_turns: 150`, `timeout_minutes: 60` (§6) |
 | SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | |
 | SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
 | SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | |
@@ -1160,6 +1182,7 @@ dante-ai issue, and it leaves this list when that issue is resolved.
 
 Resolved in step 2 (rev 9): A7 (DEV disputes a QA-authored test as `QA-n: dispute: <reason>`; QA corrects or
 keeps it with its reason; QA lists its tests in `qa-report.md` and its return block) and C2 (5.9).
+Resolved in step 3(a) (rev 10): C9 (`scripts/test_dante_resolve.py`, `scripts/test_dante_events.py` run in `ci.yml`).
 
 From the 2026-12-20 review (IDs from that review; `E-n` came up while restructuring the doc):
 
@@ -1179,6 +1202,5 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | C3, C4 | `GITHUB_TOKEN` tags skip `ci.yml`'s tag check; the marketplace pin points at a tag that exists only after the tag job; the tagged tree may differ from the canary's | step 5 |
 | C5 | no check that a caller-contract change bumps `caller_version` and is marked breaking | step 5 |
 | C7–C8, C10 | where SA records dante-ai decisions (the rev tables); `evals.yml` runs on draft pushes; CLAUDE.md "design only" goes stale | build |
-| C9 | `resolve` and the events step have no tests in `ci.yml` | build (step 3) |
 | D1 | evals run in local mode only, so Actions routing (routing table, cursor, approve ordering, trust) is covered only by the canary | after step 4 |
 | D2 | spike: "blocked by" (issue dependencies) and sub-issues APIs with the App token | step 5 |

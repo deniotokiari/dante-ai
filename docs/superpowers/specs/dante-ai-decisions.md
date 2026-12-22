@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [docs/superpowers/specs/dante-ai-design.md]
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # dante-ai — Decision log
@@ -126,3 +126,21 @@ the rows marked `builder` came up during the build and await the user's review):
 | QA test disputes [A7] | DEV replies `QA-n: dispute: <reason>` and never edits the test; the orchestrator logs it and re-runs QA with it; QA corrects the test or keeps it with its reason under `## Disputes` | DEV editing QA tests; the human deciding every dispute | builder |
 | Review cap (local) | REVIEWER runs after a fresh QA `PASS`; a `FAIL` with `review_round < 2` sends the blocking `R-n` to DEV, then QA and REVIEWER re-run (staleness drives the order); at `review_round >= 2` the run still ends `in-review`, with the open `R-n` in the final post and a Deviations line | a stop with options at the review cap (the human sees the branch anyway in local mode) | builder |
 | Plan feedback routing | feedback at the `feature` plan gate re-runs the earliest affected role and every later one; a human can switch `quick-fix` → `feature` at the gate, keeping the artifacts | re-running all planning roles on any feedback | builder |
+
+**Rev 10 decisions** (taken while building step 3(a), 2026-12-22; the step-3(a) plan was approved by the user,
+and the rows marked `builder` came up during the build and await the user's review):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Step-3 target and canary | a separate private repo, `deniotokiari/dante-sandbox`, seeded from `py-todo`; its caller calls dante-ai cross-repo | dante-ai itself (a same-repo call can't answer `SP-1`/`SP-3`, and each workflow change would need a merge to `main`) | user |
+| Credential | `CLAUDE_CODE_OAUTH_TOKEN` (subscription) in the sandbox; `ANTHROPIC_API_KEY` stays supported, at least one required | API key only | user |
+| Script location | `resolve` and events scripts in `scripts/`, `gh_ops.py` in `skills/gh-collab/scripts/`; both run from the pinned plugin checkout in `$RUNNER_TEMP` | inline shell in `dante-run.yml` (untestable) | builder |
+| Caller template | `templates/workflows/dante.yml` with `__DANTE_SHA__` / `__DANTE_VERSION__`; `check_repo.py` `BAD_TEMPLATE` checks the `uses:` line and `caller_version`; `ci.yml` lints it with placeholders filled | a sample caller only in docs (not linted) | builder |
+| Approve before 3(b) | `/dante approve` in Actions posts a placeholder `status` comment; stage unchanged | building in Actions before PR handling exists | builder |
+| Post identities [SP-4] | failure and cleanup steps post with `GITHUB_TOKEN`; `SELF_LOGINS` = `claude[bot]`, `github-actions[bot]` | the action's `github_token` output (revoked when its step ends) | builder (spike) |
+| Defaults [SP-21] | `timeout_minutes: 60`, `max_turns: 150` | 2× the measured plan-only run (26 turns would stop every `feature` run) | builder |
+| actionlint gap [SP-2] | `ci.yml` ignores only `property "workflow_(repository\|sha)" is not defined` | the OIDC claim as the source (needs a token exchange in every job) | builder |
+| Cursor safety (final review) | the events step fails (exit 1) when `dante/<n>` exists without `status.md` or the cursor doesn't parse; quoted values are accepted; `artifacts_dir` is read from the CLAUDE.md dante block | treating an unreadable cursor as "no cursor" (replays every event) | builder |
+| Review-comment order (final review) | a review comment's ordering time is its review's `submitted_at`; one cursor for all kinds | a cursor per event kind (more state in `status.md`) | builder |
+| Logins (final review) | writer logins may contain `_` (Enterprise Managed Users) | rejecting them (dante would never run in EMU orgs) | builder |
+

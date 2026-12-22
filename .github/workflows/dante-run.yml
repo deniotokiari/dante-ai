@@ -1,0 +1,159 @@
+# dante's reusable workflow (design 5.6). A target's caller `.github/workflows/dante.yml` holds only the
+# triggers, the permissions and one pinned `uses:` of this file; everything else lives here.
+# job.workflow_repository / job.workflow_sha give the pinned dante-ai commit (spike SP-2); the plugin is
+# fetched from it into $RUNNER_TEMP, outside the target's work tree.
+name: dante-run
+
+on:
+  workflow_call:
+    inputs:
+      caller_version:
+        description: Version of the caller template; this workflow refuses older callers.
+        type: number
+        required: true
+      timeout_minutes:
+        description: Minutes before the run job is stopped.
+        type: number
+        default: 60
+      max_turns:
+        description: Claude Code --max-turns for one run.
+        type: number
+        default: 150
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+
+env:
+  CALLER_VERSION: 1 # bump only when the caller itself must change (triggers, permissions, inputs, secrets)
+
+permissions: {}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    outputs:
+      run: ${{ steps.resolve.outputs.run }}
+      id: ${{ steps.resolve.outputs.id }}
+    steps:
+      - name: Caller version
+        env:
+          GOT: ${{ inputs.caller_version }}
+        run: |
+          if [ "$GOT" -lt "$CALLER_VERSION" ]; then
+            echo "::error::dante caller_version $GOT is older than $CALLER_VERSION: re-run /dante:init locally (see the release's Upgrade notes)"
+            exit 1
+          fi
+
+      - name: Fetch the dante plugin at the pinned commit
+        env:
+          REPO: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          d="$RUNNER_TEMP/dante-plugin"
+          git init -q "$d"
+          git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git -C "$d" checkout -q FETCH_HEAD
+
+      - name: Resolve (sender, event, id)
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I "$RUNNER_TEMP/dante-plugin/scripts/dante_resolve.py"
+
+      - name: Cleanup (dante label removed by a writer)
+        if: steps.resolve.outputs.cleanup == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.resolve.outputs.id }}
+        run: python3 -I "$RUNNER_TEMP/dante-plugin/skills/gh-collab/scripts/gh_ops.py" cleanup --repo "$GITHUB_REPOSITORY" --issue "$ISSUE"
+
+  run:
+    needs: resolve
+    if: needs.resolve.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout_minutes }}
+    concurrency:
+      group: dante-${{ needs.resolve.outputs.id }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      id-token: write # claude-code-action gets its app token through OIDC (spike SP-9)
+    env:
+      DANTE_ID: ${{ needs.resolve.outputs.id }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+
+      - name: Target setup
+        if: hashFiles('.github/actions/dante-setup/action.yml') != ''
+        uses: ./.github/actions/dante-setup
+
+      - name: Fetch the dante plugin at the pinned commit
+        env:
+          REPO: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          d="$RUNNER_TEMP/dante-plugin"
+          git init -q "$d"
+          git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git -C "$d" checkout -q FETCH_HEAD
+
+      - name: Credential
+        env:
+          OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$OAUTH" ] && [ -z "$KEY" ]; then
+            echo "::error::dante needs the secret CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY passed by the caller"
+            exit 1
+          fi
+
+      - name: Events after the cursor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I "$RUNNER_TEMP/dante-plugin/scripts/dante_events.py" --repo "$GITHUB_REPOSITORY" --issue "$DANTE_ID" --out "$RUNNER_TEMP/dante-events.json"
+
+      - name: dante
+        id: claude
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: "/dante:run #${{ needs.resolve.outputs.id }}"
+          claude_args: --plugin-dir ${{ runner.temp }}/dante-plugin --max-turns ${{ inputs.max_turns }}
+
+      # The action revokes its own token when its step ends (spike SP-4), so this step posts with
+      # GITHUB_TOKEN, as github-actions[bot].
+      - name: Report a stopped run
+        if: failure() || cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ job.status }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          ops="$RUNNER_TEMP/dante-plugin/skills/gh-collab/scripts/gh_ops.py"
+          f="$RUNNER_TEMP/dante-post-stopped.md"
+          printf 'run stopped: %s; comment to resume.\n\nRun: %s\n' "$STATUS" "$URL" > "$f"
+          python3 -I "$ops" post --repo "$GITHUB_REPOSITORY" --issue "$DANTE_ID" --kind stopped --id "$DANTE_ID" --body-file "$f"
+          python3 -I "$ops" label --repo "$GITHUB_REPOSITORY" --issue "$DANTE_ID" --stage needs-input
+
+      - name: Upload the execution log
+        if: always() && steps.claude.outputs.execution_file != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dante-execution-${{ needs.resolve.outputs.id }}-${{ github.run_attempt }}
+          path: ${{ steps.claude.outputs.execution_file }}
+          retention-days: 7
+          if-no-files-found: warn
