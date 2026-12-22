@@ -26,10 +26,12 @@ class FakeGh:
         method = "GET"
         if "-X" in args:
             method = args[args.index("-X") + 1]
-        path = next(a for a in args if a.startswith("repos/"))
+        path = next(a for a in args if a.startswith("repos/") or a == "graphql")
         self.calls.append((method, path, json.loads(stdin) if stdin else None, list(args)))
         for (m, prefix), answer in self.routes.items():
             if m == method and path.startswith(prefix):
+                if isinstance(answer, Exception):
+                    raise answer
                 return json.dumps(answer)
         return json.dumps({"html_url": "https://x/c/1", "updated_at": "2026-12-22T10:00:00Z"})
 
@@ -63,6 +65,13 @@ class Post(unittest.TestCase):
         g.post(gh, R, 5, "plan", "5", "v1", update=True)
         self.assertEqual(gh.writes(), [("POST", f"repos/{R}/issues/5/comments",
                                         {"body": "v1\n\n<!-- dante:plan:5 -->"})])
+
+    def test_post_update_only_claude_bot(self):
+        gh = FakeGh({("GET", f"repos/{R}/issues/5/comments"): [
+            comment(1, "github-actions[bot]", "x\n\n<!-- dante:plan:5 -->")]})
+        g.post(gh, R, 5, "plan", "5", "v2", update=True)
+        self.assertEqual(gh.writes(), [("POST", f"repos/{R}/issues/5/comments",
+                                        {"body": "v2\n\n<!-- dante:plan:5 -->"})])
 
     def test_post_rejects_unknown_kind_and_bad_id(self):
         gh = FakeGh()
@@ -110,6 +119,19 @@ class Labels(unittest.TestCase):
         with self.assertRaises(ValueError):
             g.label(FakeGh(), R, 5, "done")
 
+    def test_label_delete_404_ok(self):
+        routes = self.routes(g.LABELS, ["dante", "dante:needs-input"])
+        routes[("DELETE", f"repos/{R}/issues/5/labels/")] = RuntimeError("gh api: Label does not exist (HTTP 404)")
+        gh = FakeGh(routes)
+        g.label(gh, R, 5, "building")
+        self.assertIn(("POST", f"repos/{R}/issues/5/labels", {"labels": ["dante:building"]}), gh.writes())
+
+    def test_label_delete_other_error_raises(self):
+        routes = self.routes(g.LABELS, ["dante", "dante:needs-input"])
+        routes[("DELETE", f"repos/{R}/issues/5/labels/")] = RuntimeError("gh api: Server Error (HTTP 500)")
+        with self.assertRaises(RuntimeError):
+            g.label(FakeGh(routes), R, 5, "building")
+
     def test_ensure_dante(self):
         gh = FakeGh(self.routes([], []))
         g.ensure_dante(gh, R, 5)
@@ -125,6 +147,55 @@ class Labels(unittest.TestCase):
         self.assertEqual(w[0], ("DELETE", f"repos/{R}/issues/5/labels/dante%3Abuilding", None))
         self.assertEqual(w[1][:2], ("POST", f"repos/{R}/issues/5/comments"))
         self.assertTrue(w[1][2]["body"].endswith("<!-- dante:cleanup:5 -->"))
+
+
+def pr(number, ref, draft=True):
+    return {"number": number, "head": {"ref": ref}, "html_url": f"https://x/pull/{number}", "node_id": f"N{number}",
+            "draft": draft}
+
+
+class Pulls(unittest.TestCase):
+    LIST = f"repos/{R}/pulls?"
+
+    def test_pr_open_creates_draft(self):
+        gh = FakeGh({("GET", self.LIST): [], ("POST", f"repos/{R}/pulls"): pr(9, "dante/5")})
+        res = g.pr_open(gh, R, 5, "main", "fix: list says (empty)", "Body\n\nCloses #5")
+        self.assertEqual(gh.writes(), [("POST", f"repos/{R}/pulls", {
+            "head": "dante/5", "base": "main", "title": "fix: list says (empty)", "body": "Body\n\nCloses #5",
+            "draft": True})])
+        self.assertEqual((res["number"], res["created"]), (9, True))
+        list_args = [a for m, p, b, a in gh.calls if m == "GET"][0]
+        self.assertTrue(any("head=o:dante/5" in x for x in list_args))
+
+    def test_pr_open_updates_existing(self):
+        gh = FakeGh({("GET", self.LIST): [pr(9, "dante/5")], ("PATCH", f"repos/{R}/pulls/9"): pr(9, "dante/5")})
+        res = g.pr_open(gh, R, 5, "main", "ignored", "new body")
+        self.assertEqual(gh.writes(), [("PATCH", f"repos/{R}/pulls/9", {"body": "new body"})])
+        self.assertEqual((res["number"], res["created"]), (9, False))
+
+    def test_pr_open_ignores_other_heads(self):
+        gh = FakeGh({("GET", self.LIST): [pr(8, "dante/50")], ("POST", f"repos/{R}/pulls"): pr(9, "dante/5")})
+        self.assertTrue(g.pr_open(gh, R, 5, "main", "t", "b")["created"])
+
+    def test_pr_ready_graphql(self):
+        gh = FakeGh({("GET", f"repos/{R}/pulls/9"): pr(9, "dante/5", draft=True), ("POST", "graphql"): {"data": {}}})
+        g.pr_ready(gh, R, 9)
+        w = gh.writes()
+        self.assertEqual(len(w), 1)
+        self.assertEqual(w[0][1], "graphql")
+        self.assertIn("markPullRequestReadyForReview", w[0][2]["query"])
+        self.assertEqual(w[0][2]["variables"], {"id": "N9"})
+
+    def test_pr_ready_already_ready(self):
+        gh = FakeGh({("GET", f"repos/{R}/pulls/9"): pr(9, "dante/5", draft=False)})
+        g.pr_ready(gh, R, 9)
+        self.assertEqual(gh.writes(), [])
+
+    def test_pr_body_never_on_command_line(self):
+        gh = FakeGh({("GET", self.LIST): [], ("POST", f"repos/{R}/pulls"): pr(9, "dante/5")})
+        g.pr_open(gh, R, 5, "main", "TITLE-XYZ", "BODY-XYZ; rm -rf /")
+        for _, _, _, args in gh.calls:
+            self.assertFalse(any("BODY-XYZ" in a or "TITLE-XYZ" in a for a in args))
 
 
 class Cli(unittest.TestCase):
@@ -146,6 +217,41 @@ class Cli(unittest.TestCase):
                 os.environ.update(old)
             self.assertEqual(rc, 2)
             self.assertIn("Actions", err.getvalue())
+
+    def test_pr_open_cli_reads_title_from_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            t, b = Path(d) / "t.txt", Path(d) / "b.md"
+            t.write_text("fix: `rm -rf` $(x) title\n")
+            b.write_text("body")
+            gh = FakeGh({("GET", f"repos/{R}/pulls?"): [], ("POST", f"repos/{R}/pulls"): pr(9, "dante/5")})
+            old = os.environ.get("GITHUB_ACTIONS")
+            os.environ["GITHUB_ACTIONS"] = "true"
+            try:
+                with redirect_stdout(io.StringIO()) as out:
+                    rc = g.main(["pr-open", "--repo", R, "--issue", "5", "--base", "main", "--title-file", str(t),
+                                 "--body-file", str(b)], run_gh=gh)
+            finally:
+                if old is None:
+                    os.environ.pop("GITHUB_ACTIONS")
+                else:
+                    os.environ["GITHUB_ACTIONS"] = old
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.getvalue().split(), ["9", "https://x/pull/9", "created"])
+            self.assertEqual(gh.writes()[0][2]["title"], "fix: `rm -rf` $(x) title")
+
+    def test_pr_open_cli_empty_title_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            t, b = Path(d) / "t.txt", Path(d) / "b.md"
+            t.write_text("\n")
+            b.write_text("body")
+            os.environ["GITHUB_ACTIONS"] = "true"
+            try:
+                with redirect_stderr(io.StringIO()):
+                    rc = g.main(["pr-open", "--repo", R, "--issue", "5", "--base", "main", "--title-file", str(t),
+                                 "--body-file", str(b)], run_gh=FakeGh())
+            finally:
+                os.environ.pop("GITHUB_ACTIONS")
+            self.assertEqual(rc, 1)
 
     def test_self_logins_shared(self):
         import dante_events

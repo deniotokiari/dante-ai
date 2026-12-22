@@ -8,6 +8,8 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
   gh_ops.py label --repo R --issue N --stage none|needs-input|awaiting-approval|building|in-review
   gh_ops.py ensure-dante --repo R --issue N
   gh_ops.py cleanup --repo R --issue N
+  gh_ops.py pr-open --repo R --issue N --base B --title-file T --body-file F   (prints: <number> <url> created|updated)
+  gh_ops.py pr-ready --repo R --pr N
 """
 import argparse
 import json
@@ -18,7 +20,7 @@ import sys
 import urllib.parse
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
-from dante_events import SELF_LOGINS, _values  # noqa: E402
+from dante_events import PLAN_LOGINS, SELF_LOGINS, _values  # noqa: E402
 
 LABELS = {
     "dante": "5319e7",
@@ -55,13 +57,22 @@ def post(run_gh, repo, issue, kind, id, text, update=False):
     body = text.rstrip("\n") + "\n\n" + mark
     if update:
         own = [c for c in _get_list(run_gh, f"repos/{repo}/issues/{int(issue)}/comments?per_page=100")
-               if (c.get("user") or {}).get("login") in SELF_LOGINS
+               if (c.get("user") or {}).get("login") in PLAN_LOGINS
                and (c.get("body") or "").rstrip().endswith(mark)]
         if own:
             newest = max(own, key=lambda c: int(c["id"]))
             return json.loads(_send(run_gh, "PATCH", f"repos/{repo}/issues/comments/{int(newest['id'])}",
                                     {"body": body}))
     return json.loads(_send(run_gh, "POST", f"repos/{repo}/issues/{int(issue)}/comments", {"body": body}))
+
+
+def _delete_label(run_gh, repo, issue, name):
+    """Remove a label from the issue; one already gone (HTTP 404) counts as removed."""
+    try:
+        _send(run_gh, "DELETE", f"repos/{repo}/issues/{int(issue)}/labels/{urllib.parse.quote(name, safe='')}")
+    except RuntimeError as e:
+        if "HTTP 404" not in str(e):
+            raise
 
 
 def _ensure_labels(run_gh, repo, names):
@@ -83,7 +94,7 @@ def label(run_gh, repo, issue, stage):
     current = _issue_labels(run_gh, repo, issue)
     for n in current:
         if n in LABELS and n != "dante" and n != want:
-            _send(run_gh, "DELETE", f"repos/{repo}/issues/{int(issue)}/labels/{urllib.parse.quote(n, safe='')}")
+            _delete_label(run_gh, repo, issue, n)
     if want and want not in current:
         _send(run_gh, "POST", f"repos/{repo}/issues/{int(issue)}/labels", {"labels": [want]})
 
@@ -97,8 +108,35 @@ def ensure_dante(run_gh, repo, issue):
 def cleanup(run_gh, repo, issue):
     for n in _issue_labels(run_gh, repo, issue):
         if n in LABELS and n != "dante":
-            _send(run_gh, "DELETE", f"repos/{repo}/issues/{int(issue)}/labels/{urllib.parse.quote(n, safe='')}")
+            _delete_label(run_gh, repo, issue, n)
     return post(run_gh, repo, issue, "cleanup", str(int(issue)), CLEANUP_TEXT)
+
+
+def pr_open(run_gh, repo, issue, base, title, text):
+    """The open PR for head dante/<issue>: update its body, or create it as a draft. Never a second PR."""
+    head = f"dante/{int(issue)}"
+    owner = repo.split("/")[0]
+    found = [p for p in _get_list(run_gh, f"repos/{repo}/pulls?head={owner}:{head}&state=open&per_page=100")
+             if (p.get("head") or {}).get("ref") == head]
+    if found:
+        number = int(found[0]["number"])
+        res = json.loads(_send(run_gh, "PATCH", f"repos/{repo}/pulls/{number}", {"body": text}))
+        return {"number": number, "html_url": res.get("html_url", ""), "created": False}
+    res = json.loads(_send(run_gh, "POST", f"repos/{repo}/pulls",
+                           {"head": head, "base": base, "title": title, "body": text, "draft": True}))
+    return {"number": int(res["number"]), "html_url": res.get("html_url", ""), "created": True}
+
+
+READY_MUTATION = ("mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) "
+                  "{ pullRequest { isDraft } } }")
+
+
+def pr_ready(run_gh, repo, number):
+    """Mark a draft PR ready (GraphQL; REST has no endpoint). An already-ready PR is left alone."""
+    p = json.loads(run_gh(["api", f"repos/{repo}/pulls/{int(number)}"]))
+    if not p.get("draft"):
+        return
+    _send(run_gh, "POST", "graphql", {"query": READY_MUTATION, "variables": {"id": p["node_id"]}})
 
 
 def _real_gh(args, stdin=None):
@@ -111,10 +149,17 @@ def _real_gh(args, stdin=None):
 def main(argv=None, run_gh=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("post", "label", "ensure-dante", "cleanup"):
+    for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
-        s.add_argument("--issue", required=True, type=int)
+        if name == "pr-ready":
+            s.add_argument("--pr", required=True, type=int)
+        else:
+            s.add_argument("--issue", required=True, type=int)
+        if name == "pr-open":
+            s.add_argument("--base", required=True)
+            s.add_argument("--title-file", required=True)
+            s.add_argument("--body-file", required=True)
         if name == "post":
             s.add_argument("--kind", required=True, choices=KINDS)
             s.add_argument("--id", required=True)
@@ -138,6 +183,19 @@ def main(argv=None, run_gh=None):
             print(res.get("html_url", ""), res.get("updated_at", ""))
         elif a.cmd == "label":
             label(gh, a.repo, a.issue, a.stage)
+        elif a.cmd == "pr-open":
+            if not re.fullmatch(r"[A-Za-z0-9._/-]+", a.base) or ".." in a.base:
+                raise ValueError(f"bad --base {a.base!r}")
+            with open(a.title_file, encoding="utf-8") as f:
+                lines = f.read().strip().splitlines()
+            if not lines:
+                raise ValueError("empty --title-file")
+            title = lines[0].strip()
+            with open(a.body_file, encoding="utf-8") as f:
+                res = pr_open(gh, a.repo, a.issue, a.base, title, f.read())
+            print(res["number"], res["html_url"], "created" if res["created"] else "updated")
+        elif a.cmd == "pr-ready":
+            pr_ready(gh, a.repo, a.pr)
         elif a.cmd == "ensure-dante":
             ensure_dante(gh, a.repo, a.issue)
         else:
