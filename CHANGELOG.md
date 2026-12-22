@@ -19,6 +19,11 @@ All notable changes to this project are documented here. The format follows
   fix loop (cap 2) and QA test disputes.
 - `evals/run.sh` and five cases (`quick-fix`, `feature`, `resume-planning`, `override`, `review-fix`);
   the `py-todo` fixture; `check_repo.py` validates cases and fixtures.
+- GitHub Actions, first slice (design step 3(a), pre-release): the reusable workflow `dante-run.yml`
+  (`resolve` and `run` jobs), the caller template `templates/workflows/dante.yml`, `dante_resolve.py`
+  (sender trust, event filters, run id), `dante_events.py` (events after the `last_handled_at` cursor),
+  `gh_ops.py` (marker comments, stage labels, cleanup), and the orchestrator's Actions mode: label → plan
+  comment, replies revise the plan, `/dante approve` posts a placeholder until step 3(b).
 
 ### Fixed
 
