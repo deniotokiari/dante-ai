@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [.claude-plugin/, skills/, agents/, commands/, templates/, evals/, scripts/, .github/, .claude/skills/dante-audit/]
-updated: 2026-12-21
+updated: 2026-12-22
 ---
 
 # dante-ai — Design
@@ -1113,27 +1113,27 @@ scratch run.
 
 | ID | Question | Decides | Fallback if no | Step | Result |
 |---|---|---|---|---|---|
-| SP-1 | A thin caller can call `dante-run.yml` cross-repo with explicit secrets and caller-declared `permissions:` | 5.6 Workflow | none: re-plan the delivery (the copied workflow was rejected in rev 3, decision log) | 0 | |
-| SP-2 | `job.workflow_repository` / `job.workflow_sha` let `run` check out the plugin at the called commit into `$RUNNER_TEMP/dante-plugin` | 5.6 One pin | the OIDC `job_workflow_sha` claim | 0 | |
-| SP-3 | `uses: ./.github/actions/dante-setup` in the called workflow resolves to the caller repo | 5.6 `run`, 5.8 CI-copy rule | none: re-plan setup | 0 | |
-| SP-4 | In agent mode, `git push` to `dante/*` and `gh pr create` work with the App token | 5.2 Single writer, 5.4 | none: re-plan | 0 | |
+| SP-1 | A thin caller can call `dante-run.yml` cross-repo with explicit secrets and caller-declared `permissions:` | 5.6 Workflow | none: re-plan the delivery (the copied workflow was rejected in rev 3, decision log) | 0 | yes (2026-12-22, sandbox run 51096995191): `deniotokiari/dante-sandbox` calls `dante-run.yml` cross-repo with explicit `secrets:` and caller `permissions:`; the secret arrives |
+| SP-2 | `job.workflow_repository` / `job.workflow_sha` let `run` check out the plugin at the called commit into `$RUNNER_TEMP/dante-plugin` | 5.6 One pin | the OIDC `job_workflow_sha` claim | 0 | yes (2026-12-22, run 51096995191): `job.workflow_repository` / `job.workflow_sha` give the called repo and pinned SHA (the OIDC claim agrees). `actions/checkout` can't write outside the workspace, so the plugin is fetched with `git fetch --depth 1 <repo> <sha>` into `$RUNNER_TEMP/dante-plugin`; actionlint 1.7.12 needs an ignore for `job.workflow_*` |
+| SP-3 | `uses: ./.github/actions/dante-setup` in the called workflow resolves to the caller repo | 5.6 `run`, 5.8 CI-copy rule | none: re-plan setup | 0 | yes (2026-12-22, run 51096995191): the caller's `./.github/actions/dante-setup` ran |
+| SP-4 | In agent mode, `git push` to `dante/*` and `gh pr create` work with the App token | 5.2 Single writer, 5.4 | none: re-plan | 0 | push yes (run 51097037337); comments from inside the session work, as `claude[bot]` (run 51098697819). The action's `github_token` output is revoked when its step ends: post-action steps use the workflow `GITHUB_TOKEN` (`github-actions[bot]`). `gh pr create`: in 3(b) |
 | SP-5 | The App token can't push `.github/workflows/**` | 5.2 DEVOPS workflow files | if it can: keep the `ci/` rule anyway (5.2) | 0 | |
-| SP-6 | The action's built-in write-access and bot checks apply, and `prompt:` mode ignores `trigger_phrase` | 5.6 Trust | `resolve` alone is the check (it already is) | 0 | |
+| SP-6 | The action's built-in write-access and bot checks apply, and `prompt:` mode ignores `trigger_phrase` | 5.6 Trust | `resolve` alone is the check (it already is) | 0 | yes (2026-12-22, run 51097147610): the action logs "Actor has write access" in prompt mode; `trigger_phrase` is ignored |
 | SP-7 | Issue images (incl. private-repo attachments) download in agent mode | 5.2 gh-collab attachments | download failure → open question (5.2) | 0 | |
 | SP-8 | Plugin subagents load skills through `skills:` frontmatter, and how they name namespaced plugin skills | 5.1 | not decided: choose at the spike | 0 | yes (2026-12-20, `claude` 2.1.353): `skills: <name>` and `skills: <plugin>:<name>` both preload the skill into the subagent's starting context with its base directory; dante uses the bare name |
-| SP-9 | The exact `permissions:` each job needs (incl. `actions: write`) | 5.6 Permissions | — (measured) | 0 | |
+| SP-9 | The exact `permissions:` each job needs (incl. `actions: write`) | 5.6 Permissions | — (measured) | 0 | `run` needs `contents: write`, `issues: write`, `pull-requests: write`, `id-token: write` (without `id-token` the action can't get its app token: run 51097028972); `resolve`: `contents: read`, `issues: write`, `pull-requests: read` |
 | SP-10 | The App token outlives a >60-min run (installation tokens last 1 h) | 5.6 `run` | split the run at the draft PR | 0 | |
 | SP-11 | The PR's author can post a COMMENT review on its own PR | 5.4 PR review | not decided: choose at the spike | 0 | |
-| SP-12 | `claude-code-action` loads the plugin from the checkout and runs `/dante:run` from `prompt:` | 5.6 `run` | none: re-plan | 0 | |
-| SP-13 | `needs.resolve.outputs` works in job-level `concurrency` | 5.6 Concurrency | none in design: re-plan the grouping | 0 | |
-| SP-14 | Settings, `.mcp.json` or `CLAUDE.md` reload after a mid-run `git checkout` | 5.6 Config from the branch | if they do: load settings only from plugin and user scope | 0 | |
+| SP-12 | `claude-code-action` loads the plugin from the checkout and runs `/dante:run` from `prompt:` | 5.6 `run` | none: re-plan | 0 | yes (2026-12-22, run 51097037337): `prompt: /dante:run #<n>`, `claude_args: --plugin-dir $RUNNER_TEMP/dante-plugin --max-turns <n>`; the orchestrator planned, committed and pushed `dante/<n>` |
+| SP-13 | `needs.resolve.outputs` works in job-level `concurrency` | 5.6 Concurrency | none in design: re-plan the grouping | 0 | yes (2026-12-22, runs 51096995191/51097018289): two runs of one id serialize |
+| SP-14 | Settings, `.mcp.json` or `CLAUDE.md` reload after a mid-run `git checkout` | 5.6 Config from the branch | if they do: load settings only from plugin and user scope | 0 | no reload (2026-12-22, run 51097045697): after a mid-run checkout the branch's `CLAUDE.md` was not in context |
 | SP-15 | Dependabot bumps a SHA-pinned reusable-workflow `uses:` and its `# vX.Y.Z` comment, and the `allow:` name for it | 5.11 Upgrades | none in design: re-plan upgrades | 0 (confirmed in 5) | |
 | SP-16 | A reply in an existing review thread fires `pull_request_review` | 5.6 Triggers | add `pull_request_review_comment: [created]` | 0 | |
 | SP-17 | App-token pushes satisfy "require signed commits" | 5.8 init warnings | init warns (it already does) | 0 | |
 | SP-18 | `claude plugin eval` runs multi-invocation cases (resume, scripted replies) with mechanical checks | 5.9 Runner | `evals/run.sh` | 0 || no (2026-12-21, `claude` 2.1.353): one prompt per case; `context.history_file` resumes a recorded transcript, not state across fresh sessions → `evals/run.sh` |
-| SP-19 | The action reports usage (turns, cost) for `runs[]`, and where its execution log is | 5.5 `runs[]`, 5.6 `run` | tokens only / no cost line | 0 | |
+| SP-19 | The action reports usage (turns, cost) for `runs[]`, and where its execution log is | 5.5 `runs[]`, 5.6 `run` | tokens only / no cost line | 0 | yes (2026-12-22): the `execution_file` output's `result` item has `num_turns`, `duration_ms`, `total_cost_usd`; uploaded as an artifact |
 | SP-20 | The App token can resolve review threads (GraphQL `resolveReviewThread`) | 5.4, 5.2 gh-collab | threads stay open for the human | 0 | |
-| SP-21 | Turns, minutes and cost of one real `feature` run | §6 defaults | — (measured) | 0 | |
+| SP-21 | Turns, minutes and cost of one real `feature` run | §6 defaults | — (measured) | 0 | partial (2026-12-22, run 51097037337): a plan-only `quick-fix` run took 13 main-session turns, 53 s, $0.17; defaults set to `max_turns: 150`, `timeout_minutes: 60` (§6) |
 | SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | |
 | SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
 | SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | |
