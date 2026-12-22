@@ -10,6 +10,7 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
   gh_ops.py cleanup --repo R --issue N
   gh_ops.py pr-open --repo R --issue N --base B --title-file T --body-file F   (prints: <number> <url> created|updated)
   gh_ops.py pr-ready --repo R --pr N
+  gh_ops.py pr-state --repo R --issue N   (prints: none|open|merged|closed <number or ->)
 """
 import argparse
 import json
@@ -112,12 +113,36 @@ def cleanup(run_gh, repo, issue):
     return post(run_gh, repo, issue, "cleanup", str(int(issue)), CLEANUP_TEXT)
 
 
-def pr_open(run_gh, repo, issue, base, title, text):
-    """The open PR for head dante/<issue>: update its body, or create it as a draft. Never a second PR."""
+def _run_prs(run_gh, repo, issue):
+    """PRs of any state from this repo's own branch dante/<issue> (fork PRs never match), newest first."""
     head = f"dante/{int(issue)}"
     owner = repo.split("/")[0]
-    found = [p for p in _get_list(run_gh, f"repos/{repo}/pulls?head={owner}:{head}&state=open&per_page=100")
-             if (p.get("head") or {}).get("ref") == head]
+    prs = [p for p in _get_list(run_gh, f"repos/{repo}/pulls?head={owner}:{head}&state=all&per_page=100")
+           if (p.get("head") or {}).get("ref") == head]
+    return head, sorted(prs, key=lambda p: int(p["number"]), reverse=True)
+
+
+def _pr_state(p):
+    if p.get("state") == "open":
+        return "open"
+    return "merged" if p.get("merged_at") else "closed"
+
+
+def pr_state(run_gh, repo, issue):
+    """(state, number) of the newest PR for dante/<issue>; ("none", None) when there is none."""
+    _, prs = _run_prs(run_gh, repo, issue)
+    if not prs:
+        return "none", None
+    return _pr_state(prs[0]), int(prs[0]["number"])
+
+
+def pr_open(run_gh, repo, issue, base, title, text):
+    """The open PR for head dante/<issue>: update its body, or create it as a draft. Never a second PR: once a PR
+    for the branch was merged or closed, refuse."""
+    head, prs = _run_prs(run_gh, repo, issue)
+    found = [p for p in prs if _pr_state(p) == "open"]
+    if not found and prs:
+        raise RuntimeError(f"PR #{prs[0]['number']} for {head} is {_pr_state(prs[0])}; not opening another")
     if found:
         number = int(found[0]["number"])
         res = json.loads(_send(run_gh, "PATCH", f"repos/{repo}/pulls/{number}", {"body": text}))
@@ -149,7 +174,7 @@ def _real_gh(args, stdin=None):
 def main(argv=None, run_gh=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready"):
+    for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
         if name == "pr-ready":
@@ -196,6 +221,9 @@ def main(argv=None, run_gh=None):
             print(res["number"], res["html_url"], "created" if res["created"] else "updated")
         elif a.cmd == "pr-ready":
             pr_ready(gh, a.repo, a.pr)
+        elif a.cmd == "pr-state":
+            state, number = pr_state(gh, a.repo, a.issue)
+            print(state, number if number is not None else "-")
         elif a.cmd == "ensure-dante":
             ensure_dante(gh, a.repo, a.issue)
         else:

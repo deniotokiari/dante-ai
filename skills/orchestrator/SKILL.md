@@ -82,12 +82,14 @@ branch, and `origin` always exists.
   - `approve-stale`: a bare approve at or before that update (or with no plan yet);
   - `dante`: another `/dante …` command; its text after `/dante` is a reply;
   - `null`: plain text (an approve with any other text on it is plain text, so feedback).
-- **PR state first.** Before anything else in Step 1's step 7, run
-  `gh pr list --repo "$GITHUB_REPOSITORY" --head dante/<n> --state all --json number,state --limit 1`:
-  - `MERGED` → unless a `status` comment saying "done: merged in #<pr>" exists, `post --kind status` with
-    "done: merged in #<pr>"; `label --stage none`; end the run. No commit, no push.
-  - `CLOSED` → end the run without any write (a reopen and a new branch come in a later dante version).
-  - `OPEN` or none → continue.
+- **PR state first.** Before anything else in Step 1's step 7, run `gh-collab` `pr-state` (never `gh pr list`:
+  it also matches fork branches). It prints `<state> <number>`:
+  - `merged` → unless a `status` comment saying "done: merged in #<pr>" exists, `post --kind status` with
+    "done: merged in #<pr>"; `label --stage none`; end the run. No commit, no push, and **no** final label
+    rewrite from `status.md`.
+  - `closed` → end the run without any write, the final label rewrite included (a reopen and a new branch
+    come in a later dante version).
+  - `open` or `none` → continue.
 - **New run** (no `status.md` on `dante/<n>`):
   - The intake is the issue's title and body (`read-issue <n>`), then the text after `/dante` from a `/dante`
     command, then every other writer event's body, in order. Redact it as Step 1.5 says.
@@ -113,9 +115,9 @@ branch, and `origin` always exists.
   With **no** writer events: stage `planning` resumes as the resume table says; every other stage posts
   nothing and ends ("nothing new"), after the label rewrite below.
 - **Labels and posts** (`gh-collab`, Actions):
-  - after every `stage` change, `label --stage <stage>` (`planning` → `none`); and once before **every**
+  - after every `stage` change, `label --stage <stage>` (`planning` → `none`); and once before every
     Actions run ends, even "nothing new", `label --stage <stage from status.md>`, so a label left by a
-    failure step or a cleanup is rewritten;
+    failure step or a cleanup is rewritten (except the `merged` / `closed` exits of PR state first);
   - the plan → `post --kind plan --update`;
   - a question batch → `post --kind questions`;
   - stop with options → `post --kind stopped`.
@@ -123,15 +125,16 @@ branch, and `origin` always exists.
     here to change the plan, or comment `/dante approve` to approve." instead of the local `/dante:approve` /
     `/dante:run` line; a question post asks for an answer as a comment; a stop post says "Comment `retry`,
     `re-plan` or `stop`" (or `more`).
-- **Draft PR** (design 5.4). In **Walk tasks**, after a DEV `done` and its push: if `status.md` `pr:` is
-  empty and `git diff --name-only <default>...HEAD -- . ':!<dir>'` is non-empty, write the title and the body
+- **Draft PR** (design 5.4). After any DEV push (Walk tasks, a QA fix or a review fix) and at the start of
+  Done (Actions): if `status.md` `pr:` is empty and `git diff --name-only <default>...HEAD -- . ':!<dir>'` is non-empty, write the title and the body
   (from `gh-collab`'s `templates/pr-body.md`) to temp files, run `gh-collab` `pr-open`, write `pr: <number>`
-  to `status.md`, commit (`dante(<n>): draft PR #<number>`) and push. Never open a PR for planning-only
-  changes.
+  to `status.md`, commit (`dante(<n>): draft PR #<number>`) and push. `pr-open` finds an open PR before it
+  creates one, so a run that stopped before writing `pr:` reuses its PR. If `pr-open` fails because the PR
+  was closed or merged, end the run as PR state first says. Never open a PR for planning-only changes.
 - **PR body upkeep:** when `pr:` is set, run `pr-open` again (it updates the body) at every stop with options,
   every question batch posted while `building`, and at Done (Actions).
-- **Done (Actions)** replaces Done (local): set `stage: in-review`, commit, push, `pr-open` (body update),
-  `pr-ready --pr <pr>`, `label --stage in-review`, then `post --kind status`: "Ready for review in #<pr>: QA
+- **Done (Actions)** replaces Done (local): run the Draft PR check above first, so `pr:` is set; then set
+  `stage: in-review`, commit, push, `pr-open` (body update), `pr-ready --pr <pr>`, `label --stage in-review`, then `post --kind status`: "Ready for review in #<pr>: QA
   passed in round <q>, review <PASS | FAIL with open R-…> in round <r>. If the project's CI fails, comment on
   the PR asking dante to fix it." (The COMMENT review on the PR comes in a later dante version.)
 - **Push** after every commit: `git push -u origin dante/<n>`. A rejected push → `git fetch origin`,

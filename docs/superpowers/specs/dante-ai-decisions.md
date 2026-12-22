@@ -156,5 +156,6 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Foreground subagents | `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` on the action step | orchestrator text asking it to wait (the session exits when its turn ends) | builder (live b1) |
 | Commit attribution | the action's `settings` turns off Claude Code's commit attribution, so `Dante-Run:` stays in the final trailer block | an orchestrator rule (the model adds the paragraph on its own) | builder (live b2) |
 | Hardening from 3(a) | plugin fetched first; cleanup as its own job in the run's concurrency group; `persist-credentials: false` [SP-37]; label DELETE 404 ok; `post --update` only for `claude[bot]`; approve-only reviews end in `resolve`; `resolve` drops `issues: write` | — | builder |
-| PR state | a merged PR posts "done" once and ends; a closed one ends silently | `dante/<id>-r<n>` in 3(b) | builder |
+| PR state | a merged PR posts "done" once and ends; a closed one ends silently; the state comes from `gh_ops.py pr-state` (own-repo head only) and `pr-open` refuses after a closed or merged PR | `dante/<id>-r<n>` in 3(b); `gh pr list --head` (matches fork branches) | builder (final review) |
+| Approve after feedback | in one events file, an approve after a writer's feedback is `approve-stale` | building on the plan revised in the same run, which the human never saw | builder (final review) |
 

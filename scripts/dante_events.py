@@ -125,6 +125,7 @@ def select(raw, cursor, is_writer, plan_at=None):
         return cache[login]
 
     out = []
+    feedback = False  # a writer's non-approve event earlier in this batch: a later approve predates the revised plan
     for e in sorted(raw, key=_key):
         if cursor is not None and _key(e) <= cursor:
             continue
@@ -134,8 +135,13 @@ def select(raw, cursor, is_writer, plan_at=None):
             continue
         w = writer(e["author"])
         body = e.get("body") or ""
+        command = classify(body, w, e["created_at"], plan_at)
+        if command == "approve" and feedback:
+            command = "approve-stale"
+        if w and command in (None, "dante"):
+            feedback = True
         out.append({"kind": e["kind"], "id": int(e["id"]), "created_at": e["created_at"], "author": e["author"],
-                    "body": body, "writer": w, "command": classify(body, w, e["created_at"], plan_at)})
+                    "body": body, "writer": w, "command": command})
     return out
 
 

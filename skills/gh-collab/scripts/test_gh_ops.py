@@ -151,7 +151,7 @@ class Labels(unittest.TestCase):
 
 def pr(number, ref, draft=True):
     return {"number": number, "head": {"ref": ref}, "html_url": f"https://x/pull/{number}", "node_id": f"N{number}",
-            "draft": draft}
+            "draft": draft, "state": "open", "merged_at": None}
 
 
 class Pulls(unittest.TestCase):
@@ -172,6 +172,52 @@ class Pulls(unittest.TestCase):
         res = g.pr_open(gh, R, 5, "main", "ignored", "new body")
         self.assertEqual(gh.writes(), [("PATCH", f"repos/{R}/pulls/9", {"body": "new body"})])
         self.assertEqual((res["number"], res["created"]), (9, False))
+
+    def test_pr_open_refuses_after_closed(self):
+        closed = dict(pr(9, "dante/5"), state="closed")
+        gh = FakeGh({("GET", self.LIST): [closed]})
+        with self.assertRaises(RuntimeError) as cm:
+            g.pr_open(gh, R, 5, "main", "t", "b")
+        self.assertIn("#9", str(cm.exception))
+        self.assertEqual(gh.writes(), [])
+
+    def test_pr_open_lists_all_states(self):
+        gh = FakeGh({("GET", self.LIST): [], ("POST", f"repos/{R}/pulls"): pr(9, "dante/5")})
+        g.pr_open(gh, R, 5, "main", "t", "b")
+        list_args = [a for m, p, b, a in gh.calls if m == "GET"][0]
+        self.assertTrue(any("state=all" in x for x in list_args))
+
+    def test_pr_state(self):
+        def st(prs):
+            return g.pr_state(FakeGh({("GET", self.LIST): prs}), R, 5)
+        self.assertEqual(st([]), ("none", None))
+        self.assertEqual(st([dict(pr(9, "dante/5"), state="open")]), ("open", 9))
+        self.assertEqual(st([dict(pr(9, "dante/5"), state="closed", merged_at="2026-12-22T10:00:00Z")]), ("merged", 9))
+        self.assertEqual(st([dict(pr(9, "dante/5"), state="closed", merged_at=None)]), ("closed", 9))
+        self.assertEqual(st([dict(pr(8, "dante/50"), state="closed")]), ("none", None))
+        newest = [dict(pr(9, "dante/5"), state="closed", merged_at=None), dict(pr(12, "dante/5"), state="open")]
+        self.assertEqual(st(newest), ("open", 12))
+
+    def test_pr_state_owner_filtered(self):
+        gh = FakeGh({("GET", self.LIST): []})
+        g.pr_state(gh, R, 5)
+        list_args = [a for m, p, b, a in gh.calls if m == "GET"][0]
+        self.assertTrue(any("head=o:dante/5" in x and "state=all" in x for x in list_args))
+
+    def test_pr_state_cli(self):
+        gh = FakeGh({("GET", self.LIST): [dict(pr(9, "dante/5"), state="closed", merged_at="2026-12-22T10:00:00Z")]})
+        out = io.StringIO()
+        old = os.environ.get("GITHUB_ACTIONS")
+        os.environ["GITHUB_ACTIONS"] = "true"
+        try:
+            with redirect_stdout(out):
+                self.assertEqual(g.main(["pr-state", "--repo", R, "--issue", "5"], run_gh=gh), 0)
+        finally:
+            if old is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = old
+        self.assertEqual(out.getvalue().split(), ["merged", "9"])
 
     def test_pr_open_ignores_other_heads(self):
         gh = FakeGh({("GET", self.LIST): [pr(8, "dante/50")], ("POST", f"repos/{R}/pulls"): pr(9, "dante/5")})

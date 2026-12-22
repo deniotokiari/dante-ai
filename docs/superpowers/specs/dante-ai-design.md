@@ -711,8 +711,9 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   never races a run that is still writing labels.
 - **Event commands:** the events step classifies each event: `approve` (a writer's bare `/dante approve`,
   newer than the plan comment's `updated_at` by a `PLAN_LOGINS` login, `claude[bot]`), `approve-stale`,
-  `dante`, or none. The orchestrator never parses commands; an `approve` followed by writer feedback in the
-  same events file is cancelled (logged in Deviations). `resolve` ends approve-only reviews.
+  `dante`, or none; an approve that follows a writer's feedback in the same events file is `approve-stale`
+  (the plan it saw is about to change). The orchestrator never parses commands; an `approve` followed by writer
+  feedback in the same events file is cancelled (logged in Deviations). `resolve` ends approve-only reviews.
 - **Identities** (`SP-4`): in-session posts and commits are `claude[bot]` (commits link to
   `github-actions[bot]`); the action revokes its token when its step ends, so the failure step and the cleanup
   post with the workflow `GITHUB_TOKEN`, as `github-actions[bot]`.
@@ -720,8 +721,9 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   changes outside `<dir>` (`pr-open`, `status.md` `pr:`), its body is refreshed at every stop and at Done, and
   Done marks it ready, sets `dante:in-review` and posts a ready comment. Until step 3(c) there is no COMMENT
   review on the PR, and a writer comment at `in-review` gets a status reply only.
-- **PR state at the first step:** merged → one "done: merged in #<pr>" comment, labels cleared, end; closed
-  unmerged → end without writing (`dante/<id>-r<n>` comes later).
+- **PR state at the first step** (`gh_ops.py pr-state`, PRs from the repository's own `dante/<id>` only):
+  merged → one "done: merged in #<pr>" comment, labels cleared, end; closed unmerged → end without writing
+  (`dante/<id>-r<n>` comes later). `pr-open` refuses to open a second PR once one was closed or merged.
 - **Failure step:** `if: failure() || cancelled()` (a timeout cancels the job) shell step in `run` comments "run stopped: <reason>; comment to resume"
   with a link to the run and sets `dante:needs-input` (a signal for humans; the next run rewrites labels from `status.md`). Real
   failures only: non-writer events never reach `run`.

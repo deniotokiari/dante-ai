@@ -97,6 +97,26 @@ class Select(unittest.TestCase):
         self.assertEqual(got, [{"kind": "issue_comment", "id": 1, "created_at": "2026-12-22T10:00:00Z",
                                 "author": "alice", "body": "hi", "writer": True, "command": None}])
 
+    def test_select_approve_after_feedback_in_batch_is_stale(self):
+        plan = "2026-12-22T09:00:00Z"
+        raw = [item(1, "2026-12-22T10:00:00Z", body="rename it"),
+               item(2, "2026-12-22T10:00:05Z", body="/dante approve")]
+        got = ev.select(raw, None, all_writers, plan)
+        self.assertEqual([e["command"] for e in got], [None, "approve-stale"])
+
+    def test_select_approve_after_non_writer_text_still_counts(self):
+        plan = "2026-12-22T09:00:00Z"
+        raw = [item(1, "2026-12-22T10:00:00Z", author="mallory", body="rename it"),
+               item(2, "2026-12-22T10:00:05Z", body="/dante approve")]
+        got = ev.select(raw, None, lambda login: login != "mallory", plan)
+        self.assertEqual([e["command"] for e in got], [None, "approve"])
+
+    def test_select_approve_before_feedback_stays_approve(self):
+        plan = "2026-12-22T09:00:00Z"
+        raw = [item(1, "2026-12-22T10:00:00Z", body="/dante approve"),
+               item(2, "2026-12-22T10:00:05Z", body="rename it")]
+        self.assertEqual([e["command"] for e in ev.select(raw, None, all_writers, plan)], ["approve", None])
+
     def test_select_ignores_bare_approval_review(self):
         raw = [item(1, "2026-12-22T10:00:00Z", kind="review", body="", state="APPROVED"),
                item(2, "2026-12-22T10:00:01Z", kind="review", body="nit: rename", state="APPROVED"),
