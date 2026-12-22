@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [docs/superpowers/specs/dante-ai-design.md]
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # dante-ai — Decision log
@@ -114,3 +114,15 @@ in brackets):
 | Skills in subagents [SP-8] | agents load role skills with `skills: <bare name>`; the plugin prefix also works | reading `SKILL.md` by path from the agent body | builder (spike) |
 | Unrunnable test command | QA's verdict is `BLOCKED` when the project's own test command can't run, even if other tests cover every `AC-n`; the lazy baseline separates test failures only | treating it as an old failure (a run passed QA without the project's tests, found in a step-1 check) | builder |
 
+**Rev 9 decisions** (taken while building step 2, 2026-12-21; the step-2 plan was approved by the user, and
+the rows marked `builder` came up during the build and await the user's review):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Eval runner [SP-18] | `evals/run.sh`: each step a fresh `claude -p` on a fixture copy; mechanical checks; outcomes `PASS`, `FAIL`, `BUDGET`, `ERROR` (exit 0/1/3) | `claude plugin eval` (one prompt per case; `context.history_file` resumes a transcript, not state across fresh sessions) | builder (spike) |
+| Case format | one markdown file per case: front-matter `fixture:` and `max_turns:`, fenced `setup` / `steps` / `checks` blocks; `{id}` in steps; checks as `<name> :: <bash>`; the id is the `dante/*` branch that setup or the first step created | YAML or JSON cases (harder to read and to write shell checks in); a separate checks script per case | builder |
+| Write-limit evidence | the orchestrator commits each planning role's and REVIEWER's artifacts with a fixed subject (`dante(<id>): <role>`, `<role> answer <Q-n>`, `reviewer round <n>`), so evals check the files each role's commits touch; the orchestrator also reverts out-of-limit writes after each such role | relying on the prompt alone; a hook (not portable to Actions) | builder |
+| Trailer detection | a human commit is one whose message has no line exactly `Dante-Run: <id>`; role commits keep all trailers in one final block | git's trailer parser (an attribution paragraph that Claude Code adds after the trailer hid it, so every resume would have re-run QA; found by the `feature` eval) | builder |
+| QA test disputes [A7] | DEV replies `QA-n: dispute: <reason>` and never edits the test; the orchestrator logs it and re-runs QA with it; QA corrects the test or keeps it with its reason under `## Disputes` | DEV editing QA tests; the human deciding every dispute | builder |
+| Review cap (local) | REVIEWER runs after a fresh QA `PASS`; a `FAIL` with `review_round < 2` sends the blocking `R-n` to DEV, then QA and REVIEWER re-run (staleness drives the order); at `review_round >= 2` the run still ends `in-review`, with the open `R-n` in the final post and a Deviations line | a stop with options at the review cap (the human sees the branch anyway in local mode) | builder |
+| Plan feedback routing | feedback at the `feature` plan gate re-runs the earliest affected role and every later one; a human can switch `quick-fix` → `feature` at the gate, keeping the artifacts | re-running all planning roles on any feedback | builder |

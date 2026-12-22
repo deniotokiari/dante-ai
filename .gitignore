@@ -1,3 +1,4 @@
 .idea/
 claude-output/
 __pycache__/
+evals/reports/

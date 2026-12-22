@@ -1,12 +1,12 @@
 ---
 status: active
 owner_area: [.claude-plugin/, skills/, agents/, commands/, templates/, evals/, scripts/, .github/, .claude/skills/dante-audit/]
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # dante-ai — Design
 
-Status: active, rev 8 · Date: 2026-12-20 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 9 · Date: 2026-12-21 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -772,13 +772,22 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
 ### 5.9 Self-improvement
 
 - `evals/fixtures/` — 3–5 tiny zero-dependency sample repos (runtimes preinstalled on `ubuntu-latest`).
-- `evals/cases/` — each case: fixture + intake + scripted replies + checks.
-- **Runner:** if the spike (`SP-18`) shows `claude plugin eval` supports multi-invocation cases (resume, scripted replies)
-  and mechanical checks, the cases run under it and `evals/run.sh` is not written. Otherwise:
-  `evals/run.sh` copies the fixture to a temp dir, runs `git init`, and runs `claude -p --plugin-dir …
-  --max-turns …` in **local mode**. Scripted replies go through `/dante:run <id> "reply"` and
-  `/dante:approve <id>` as follow-up invocations (so resume is tested and no skill has an eval branch).
-  Evals run with Stitch off.
+- `evals/cases/<name>.md` — each case: front-matter `fixture:` (a folder under `evals/fixtures/`) and
+  `max_turns:` (per invocation), then three fenced blocks by info string: ` ```setup ` (optional bash, run
+  after the fixture's first commit, e.g. to prepare a run branch), ` ```steps ` (one invocation per non-empty
+  line; `{id}` becomes the run id) and ` ```checks ` (one per line, `<name> :: <bash>`). `check_repo.py`
+  validates the format and that the fixture exists. Fixtures store `CLAUDE.md` / `.claude/` renamed
+  (`*.fixture`) so they don't load into dante-ai sessions; the runner renames them on copy.
+- **Runner: `evals/run.sh`** (`SP-18`: `claude plugin eval` runs one prompt per case, so it can't replay fresh
+  sessions). It copies the fixture to a temp dir, runs `git init`, and runs each step as a fresh
+  `claude -p --plugin-dir … --max-turns …` in **local mode**. Scripted replies go through `/dante:run <id>
+  "reply"` and `/dante:approve <id>` as follow-up invocations (so resume is tested and no skill has an eval
+  branch). The run id is the `dante/*` branch the setup or the first step created. Checks run on that branch
+  with `REPO`, `ID`, `BR`, `DIR` and the helpers `field`, `art`, `role_files`, `only_under`. Per case it
+  prints `PASS`, `FAIL <case>: <check>`, `BUDGET <case>: step <n>` (`--max-turns` hit) or `ERROR <case>:
+  step <n>: <message>` (the session itself failed, e.g. a usage limit); exit 0 all pass, 1 any FAIL or
+  ERROR, 3 only BUDGET. Reports go to `evals/reports/` (gitignored). It uses model credits and is not in
+  `ci.yml`. Evals run with Stitch off.
 - **Mechanical checks gate the result:** pipeline chosen, artifacts exist (incl. `review.md` with a
   verdict), fixture tests pass, branch and `status.md` correct. The judge `[post-v0: step 6]` (`evals/judge.md`, fresh
   `claude -p`, binary rubric) is advisory. "Budget exhausted" is its own outcome.
@@ -946,16 +955,16 @@ the PR except where noted; roles read only their own `<id>` (and the parent's, 5
 |---|---|---|---|---|
 | `status.md` | orchestrator only | orchestrator; the events step reads `last_handled_at` | front-matter fields below; body: question table, deviations log | updated every run |
 | `project.md` | orchestrator (`project-context`) | all roles | ≤150 lines, fixed sections (5.2 Shared skills) | written on the issue's first run, reused |
-| `intake.md` | PO (`po-intake`); when PO doesn't run, the orchestrator: `## Problem` = the redacted intake verbatim, one `G-1` from that text, the other sections `N/A (<pipeline>)` | all roles | Problem, Goals `G-n`, Users, In/Out of scope, Assumptions, Open questions (+ MoSCoW) | frozen after the first pass, updated in place by answers |
+| `intake.md` | PO (`po-intake`); when PO doesn't run, the orchestrator: `## Problem` = the redacted intake verbatim, one `G-1` from that text, the other sections `N/A (<pipeline>)` | all roles | Problem (PO: `### As given` = the redacted intake verbatim, then `### Problem statement`), Goals `G-n`, Users, In/Out of scope, Assumptions, Open questions (+ MoSCoW, user stories) | frozen after the first pass, updated in place by answers |
 | `attachments/` | `gh-collab` | PO, UI/UX | intake images, redacted names | frozen |
-| `requirements.md` | BA | UI/UX, SA, DEV, QA, REVIEWER | flows, edge cases, `AC-n` (Given/When/Then, cites `G-n`), Impact | IDs never renumbered |
+| `requirements.md` | BA | UI/UX, SA, DEV, QA, REVIEWER | Flows (main, alternative, error), Edge cases, Acceptance criteria (`- AC-n (G-m): Given …, when …, then …`), Impact, Glossary, Assumptions, Open questions, Checklist | IDs never renumbered; a dropped item stays, marked `dropped: <reason>` |
 | `design.md` (+ `mock.html`) | UI/UX | SA, DEV | fixed skeleton (5.2 UI/UX) | — |
 | `design/*.png`, `design/stitch.md` `[post-v0: step 8]` | UI/UX visual pass | DEV (reference only) | PNG ≤1 MB, ≤10 screens | re-rendered on feedback |
 | `architecture.md` + ADRs | SA (`sa-design`) | DEV, REVIEWER | ADR: context, options, decision, consequences; or the one-line "No architectural change" | ADRs go to the project's ADR folder if it has one |
 | `tasks.md` | SA (`sa-tasks`); DEV ticks | orchestrator, DEV, DEVOPS, QA, REVIEWER | one line per `T-n` (5.2 SA); optional `Slices` | DEV edits only the ticks |
 | `plan.md` | orchestrator | human (posted), DEV, QA, REVIEWER | pipeline + reason, skipped, `AC-n`, Must vs deferred, assumptions, open defaults, tasks, links, slices | re-posted on each plan update |
 | `qa-report.md` | QA | orchestrator, DEV, REVIEWER, gate | line 1 `Verdict: PASS \| FAIL \| BLOCKED`, `Round:`, `Head:`, `AC-n` table, `QA-n` | overwritten each round |
-| `review.md` | REVIEWER | orchestrator, DEV, gate | line 1 `Verdict: PASS \| FAIL`, `Round:`, `Head:`, `Risk:` + `Risk-reasons:` `[post-v0: step 7]`, checklist, `R-n` | overwritten each round |
+| `review.md` | REVIEWER | orchestrator, DEV, gate | line 1 `Verdict: PASS \| FAIL`, `Round:`, `Head:`, `Risk:` + `Risk-reasons:` `[post-v0: step 7]` (absent until then), checklist, `R-n` | overwritten each round |
 | `ci/<path>` | DEVOPS (Actions) | human, who moves it into `.github/` | the proposed file as is | until moved |
 | `release-notes.md` `[post-v0: step 5]` | DEVOPS (`devops-release`) | release tag job | front-matter `version:`, optional `publish_workflow:`; rollback section | — |
 | `health.md` `[post-v0: step 5]` | DEVOPS (audit mode) | orchestrator (posts it) | tool output summary | no PR (5.3) |
@@ -970,9 +979,14 @@ the PR except where noted; roles read only their own `<id>` (and the parent's, 5
 `dante-result` at the end of the subagent's final message. The orchestrator reads the last such block; none
 found counts as `failed`.
 
-**Commits:** every commit dante makes ends with the git trailer `Dante-Run: <id>`. A commit on `dante/<id>`
-without it is a human commit (5.5). Orchestrator subjects: `dante(<id>): <what>`; DEV and QA follow the
-project's convention.
+**Commits:** every commit dante makes ends with the git trailer `Dante-Run: <id>`, in one final block with
+any other trailers (e.g. `Co-Authored-By`). A commit on `dante/<id>` whose message has no line exactly
+`Dante-Run: <id>` is a human commit (5.5); the line is matched, not parsed as a trailer, because an
+attribution paragraph after it hides it from git's trailer parser. Orchestrator subjects: `dante(<id>):
+<what>`. The orchestrator commits the planning roles' and REVIEWER's artifacts, with fixed subjects that are
+the evidence for their write limits: `dante(<id>): <po|ba|uiux|sa>` for a role's own pass, `dante(<id>):
+<role> answer <Q-n>` for an answer to another role, `dante(<id>): reviewer round <n>`. DEV and QA commit
+themselves and follow the project's convention.
 
 **IDs:** `G-n` (PO), `AC-n` (BA, or `plan.md`), `T-n` and `S-n` (SA), `Q-n` (`status.md`), `QA-n` (QA),
 `R-n` (REVIEWER). Never renumbered or reused.
@@ -1106,7 +1120,7 @@ scratch run.
 | SP-5 | The App token can't push `.github/workflows/**` | 5.2 DEVOPS workflow files | if it can: keep the `ci/` rule anyway (5.2) | 0 | |
 | SP-6 | The action's built-in write-access and bot checks apply, and `prompt:` mode ignores `trigger_phrase` | 5.6 Trust | `resolve` alone is the check (it already is) | 0 | |
 | SP-7 | Issue images (incl. private-repo attachments) download in agent mode | 5.2 gh-collab attachments | download failure → open question (5.2) | 0 | |
-| SP-8 | Plugin subagents load skills through `skills:` frontmatter, and how they name namespaced plugin skills | 5.1 | not decided: choose at the spike | 0 || yes (2026-12-20, `claude` 2.1.353): `skills: <name>` and `skills: <plugin>:<name>` both preload the skill into the subagent's starting context with its base directory; dante uses the bare name |
+| SP-8 | Plugin subagents load skills through `skills:` frontmatter, and how they name namespaced plugin skills | 5.1 | not decided: choose at the spike | 0 | yes (2026-12-20, `claude` 2.1.353): `skills: <name>` and `skills: <plugin>:<name>` both preload the skill into the subagent's starting context with its base directory; dante uses the bare name |
 | SP-9 | The exact `permissions:` each job needs (incl. `actions: write`) | 5.6 Permissions | — (measured) | 0 | |
 | SP-10 | The App token outlives a >60-min run (installation tokens last 1 h) | 5.6 `run` | split the run at the draft PR | 0 | |
 | SP-11 | The PR's author can post a COMMENT review on its own PR | 5.4 PR review | not decided: choose at the spike | 0 | |
@@ -1116,13 +1130,10 @@ scratch run.
 | SP-15 | Dependabot bumps a SHA-pinned reusable-workflow `uses:` and its `# vX.Y.Z` comment, and the `allow:` name for it | 5.11 Upgrades | none in design: re-plan upgrades | 0 (confirmed in 5) | |
 | SP-16 | A reply in an existing review thread fires `pull_request_review` | 5.6 Triggers | add `pull_request_review_comment: [created]` | 0 | |
 | SP-17 | App-token pushes satisfy "require signed commits" | 5.8 init warnings | init warns (it already does) | 0 | |
-| SP-18 | `claude plugin eval` runs multi-invocation cases (resume, scripted replies) with mechanical checks | 5.9 Runner | `evals/run.sh` | 0 | |
+| SP-18 | `claude plugin eval` runs multi-invocation cases (resume, scripted replies) with mechanical checks | 5.9 Runner | `evals/run.sh` | 0 || no (2026-12-21, `claude` 2.1.353): one prompt per case; `context.history_file` resumes a recorded transcript, not state across fresh sessions → `evals/run.sh` |
 | SP-19 | The action reports usage (turns, cost) for `runs[]`, and where its execution log is | 5.5 `runs[]`, 5.6 `run` | tokens only / no cost line | 0 | |
 | SP-20 | The App token can resolve review threads (GraphQL `resolveReviewThread`) | 5.4, 5.2 gh-collab | threads stay open for the human | 0 | |
 | SP-21 | Turns, minutes and cost of one real `feature` run | §6 defaults | — (measured) | 0 | |
-| SP-34 | A skill can find its own files, and `${CLAUDE_PLUGIN_ROOT}` / `$ARGUMENTS` expand in command and skill bodies | 5.2 gh-collab (`redact.py` path), commands | pass the paths in prompts | 1 | yes (2026-12-20): skills get a "Base directory" header; `${CLAUDE_PLUGIN_ROOT}` expands in commands and skills; `$ARGUMENTS` is substituted as raw text (quotes kept), so commands must not paste it into shell |
-| SP-35 | An image pasted in a local chat can be written to a file in `attachments/` | 5.7 local intake screenshots | ask for file paths and copy those files | 1 | pending (needs an interactive paste); fallback in use |
-| SP-36 | `claude -p --plugin-dir <dir> "/<plugin>:<cmd> …"` runs a plugin command that dispatches a plugin subagent | step 1 verification, 5.9 runner | none: re-plan verification | 1 | yes (2026-12-20) |
 | SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | |
 | SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
 | SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | |
@@ -1135,6 +1146,9 @@ scratch run.
 | SP-31 | A ruleset bypass limited to one merge identity the model never holds | 5.12 Backstops (later) | the gap stays, as stated | later | |
 | SP-32 | Stitch: tool names, generation auth with an API key (reported flaky in 2026), PNG download, conditional `--mcp-config` in the action, image links in issue comments | 5.2 UI/UX visual pass | the pass stays off | 8 | |
 | SP-33 | Own app: manifest flow with a localhost redirect, OIDC token minting for org apps | 5.8 Own GitHub App | the Claude GitHub App stays | 9 | |
+| SP-34 | A skill can find its own files, and `${CLAUDE_PLUGIN_ROOT}` / `$ARGUMENTS` expand in command and skill bodies | 5.2 gh-collab (`redact.py` path), commands | pass the paths in prompts | 1 | yes (2026-12-20): skills get a "Base directory" header; `${CLAUDE_PLUGIN_ROOT}` expands in commands and skills; `$ARGUMENTS` is substituted as raw text (quotes kept), so commands must not paste it into shell |
+| SP-35 | An image pasted in a local chat can be written to a file in `attachments/` | 5.7 local intake screenshots | ask for file paths and copy those files | 1 | pending (needs an interactive paste); fallback in use |
+| SP-36 | `claude -p --plugin-dir <dir> "/<plugin>:<cmd> …"` runs a plugin command that dispatches a plugin subagent | step 1 verification, 5.9 runner | none: re-plan verification | 1 | yes (2026-12-20) |
 
 ## 8. Known gaps
 
@@ -1144,6 +1158,9 @@ scope (§7 steps 0–4) **and** costly to change once code exists (the contract 
 anything else is listed here. After dogfooding starts (§5.10), each item that still matters becomes a
 dante-ai issue, and it leaves this list when that issue is resolved.
 
+Resolved in step 2 (rev 9): A7 (DEV disputes a QA-authored test as `QA-n: dispute: <reason>`; QA corrects or
+keeps it with its reason; QA lists its tests in `qa-report.md` and its return block) and C2 (5.9).
+
 From the 2026-12-20 review (IDs from that review; `E-n` came up while restructuring the doc):
 
 | ID | Gap | When |
@@ -1152,7 +1169,6 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | A4 | moving `ci/**` proposals into `.github/` starts no run; the copies stay in the repo and are not linted | build (step 3) |
 | A5 | auto-merge ignores open `human-check` items | step 7 |
 | A6 | follow-ups (deferred items, non-blocking `R-n`/`QA-n`) have no home after the merge | after dogfooding |
-| A7 | no way to dispute a wrong QA-authored test; QA-authored test paths aren't recorded | build (step 2) |
 | A8 | a PR closed unmerged while its issue is open leaves the issue stuck, with stale labels | build (step 3) |
 | A9 | the default branch moving after ready triggers nothing; strict up-to-date blocks armed auto-merge | step 7 |
 | A10 | a `chore` audit's end state (where `health.md` lives, does the issue close) | step 5 |
@@ -1160,7 +1176,6 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |
 | A14–A16 | release tag before main CI is green; images in replies; QA `Head:` vs QA's own test commits | build |
 | B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; `dante` label created by init; monorepos; comment language | after dogfooding, as targets report them |
-| C2 | eval fixtures' `CLAUDE.md` / `.claude/` files load into dante-ai sessions (store them renamed; the runner renames them on copy) | build (step 2) |
 | C3, C4 | `GITHUB_TOKEN` tags skip `ci.yml`'s tag check; the marketplace pin points at a tag that exists only after the tag job; the tagged tree may differ from the canary's | step 5 |
 | C5 | no check that a caller-contract change bumps `caller_version` and is marked breaking | step 5 |
 | C7–C8, C10 | where SA records dante-ai decisions (the rev tables); `evals.yml` runs on draft pushes; CLAUDE.md "design only" goes stale | build |

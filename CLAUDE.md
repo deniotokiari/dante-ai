@@ -4,8 +4,8 @@ Claude Code plugin that runs a software-development lifecycle through roles (PO,
 DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 
 ## Repo state
-- Design step 1 (local core) is built: `quick-fix` pipeline with DEV and QA, local only. Next is step 2
-  (PO, BA, UI/UX, SA, REVIEWER, `feature`, evals). Build order: design doc, §7.
+- Design steps 1–2 are built, local only: `quick-fix` and `feature` pipelines with all v0 roles (PO, BA,
+  UI/UX, SA, DEV, QA, REVIEWER) and the eval runner. Next is step 3 (GitHub Actions). Build order: design doc, §7.
 
 ## Layout
 - `.claude-plugin/`: `plugin.json` (name `dante`, the only place the version lives) and `marketplace.json`.
@@ -15,7 +15,9 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 - `evals/fixtures/`: tiny sample repos used to check behavior with `claude -p --plugin-dir .`. They have no
   `CLAUDE.md` (design §8 C2).
 - `.claude/skills/`: skills for developing dante-ai itself (not shipped): `docs-garden`.
-- Planned, not built yet: `templates/`, `evals/cases/`, `.github/workflows/dante-run.yml`; full layout in the design doc, §5.1.
+- `evals/cases/<name>.md`: behavior cases (fixture, `setup` / `steps` / `checks` blocks; format in design §5.9),
+  run by `evals/run.sh`. Reports go to `evals/reports/` (gitignored).
+- Planned, not built yet: `templates/`, `.github/workflows/dante-run.yml`; full layout in the design doc, §5.1.
 
 ## Commands
 - All of these run in `ci.yml` (job `checks`):
@@ -26,8 +28,9 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
     come from test fixtures and are expected).
   - `python3 -I .claude/skills/docs-garden/scripts/check_docs.py --informational STALE`
 - Scripts are Python with only the standard library; run them as `python3 -I <script>`.
-- Behavior check: copy a fixture to a temp dir, `git init` and commit it, then run
-  `claude -p --plugin-dir <this repo> --max-turns 80 '/dante:run "<intake>"'` there. Each `claude -p` is a new session.
+- Behavior checks: `bash evals/run.sh [--keep] [<case> …]` (default: every case). Each step is a new
+  `claude -p` session on a fixture copy. It uses model credits and is not in `ci.yml`; outcomes `PASS` /
+  `FAIL` / `BUDGET` / `ERROR`, exit 0 / 1 / 3. `--keep` keeps the temp repo for inspection.
 
 ## Source-of-truth docs
 

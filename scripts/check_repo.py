@@ -19,20 +19,24 @@ MCP_ALLOWED = {"uiux"}
 
 def parse_frontmatter(text):
     """Flat `key: value` and inline `[a, b]` lists in a leading --- block; None if absent or unterminated."""
-    lines = text.splitlines()
+    lines = text.lstrip("\ufeff").splitlines()
     if not lines or lines[0].strip() != "---":
         return None
-    out = {}
+    out, key = {}, None
     for line in lines[1:]:
         if line.strip() == "---":
             return out
         m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
         if m:
-            val = m.group(2).strip()
+            key, val = m.group(1), m.group(2).strip()
             if val.startswith("[") and val.endswith("]"):
-                out[m.group(1)] = [v.strip() for v in val[1:-1].split(",") if v.strip()]
+                out[key] = [v.strip() for v in val[1:-1].split(",") if v.strip()]
             else:
-                out[m.group(1)] = val
+                out[key] = val
+        elif key and re.match(r"^\s+-\s+\S", line):
+            if not isinstance(out.get(key), list):
+                out[key] = []
+            out[key].append(re.sub(r"^\s+-\s+", "", line).strip())
     return None
 
 
@@ -59,8 +63,12 @@ def check(root, tag):
     market = load_json(root, MARKET, out)
     name = plugin.get("name") if isinstance(plugin, dict) else None
     entry = None
+    plugins = market.get("plugins") if isinstance(market, dict) else None
+    if isinstance(market, dict) and not (isinstance(plugins, list) and all(isinstance(p, dict) for p in plugins)):
+        out.append(("BAD_JSON", MARKET, "plugins must be a list of objects"))
+        market = None
     if isinstance(market, dict) and name:
-        entry = next((p for p in market.get("plugins", []) if p.get("name") == name), None)
+        entry = next((p for p in plugins if p.get("name") == name), None)
         if entry is None:
             out.append(("NAME_MISMATCH", MARKET, f"no plugins[] entry named '{name}' (plugin.json name)"))
 
@@ -107,6 +115,8 @@ def check(root, tag):
         if fm is not None:
             need(rel, fm, ["description"])
 
+    check_cases(root, out)
+
     if tag and isinstance(plugin, dict):
         if "v" + str(plugin.get("version", "")) != tag:
             out.append(("VERSION_TAG", PLUGIN, f"version '{plugin.get('version')}' does not match tag '{tag}'"))
@@ -114,6 +124,36 @@ def check(root, tag):
         if not (isinstance(src, dict) and src.get("ref") == tag):
             out.append(("PIN_TAG", MARKET, f"plugin source must be pinned to ref '{tag}'"))
     return out
+
+
+FENCE = re.compile(r"^```(\w+)[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
+
+
+def case_blocks(text):
+    """Fenced blocks of a case file by info string: {"steps": "...", ...}."""
+    return {m.group(1): m.group(2) for m in FENCE.finditer(text)}
+
+
+def check_cases(root, out):
+    fixtures = root / "evals" / "fixtures"
+    for p in sorted((root / "evals" / "cases").glob("*.md")):
+        rel = p.relative_to(root).as_posix()
+        text = p.read_text(errors="replace")
+        fm = parse_frontmatter(text) or {}
+        blocks = case_blocks(text)
+        problems = [f"front-matter '{k}' missing" for k in ("fixture", "max_turns") if not fm.get(k)]
+        problems += [f"no ```{b} block" for b in ("steps", "checks") if not blocks.get(b, "").strip()]
+        bad = [l for l in blocks.get("checks", "").splitlines() if l.strip() and " :: " not in l]
+        problems += [f"check line without ' :: ': {l.strip()[:40]}" for l in bad]
+        for msg in problems:
+            out.append(("BAD_CASE", rel, msg))
+        if fm.get("fixture") and not (fixtures / fm["fixture"]).is_dir():
+            out.append(("NO_FIXTURE", rel, f"fixture '{fm['fixture']}' not under evals/fixtures/"))
+    if fixtures.is_dir():
+        for p in sorted(fixtures.rglob("*")):
+            if p.name in ("CLAUDE.md", ".claude"):
+                out.append(("FIXTURE_CONFIG", p.relative_to(root).as_posix(),
+                            "store as CLAUDE.md.fixture / .claude.fixture (design §8 C2)"))
 
 
 def main(argv=None):
