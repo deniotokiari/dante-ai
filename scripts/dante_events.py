@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""dante events step (design 5.6): list the events a run must handle, after the status.md cursor.
+
+Deterministic, no Claude. Reads `last_handled_at` from status.md on origin/dante/<n> (none → all events), lists
+the issue's comments and, when an open dante/<n> PR exists, its conversation comments, reviews and review
+comments, and writes them in (created_at, id) order with a `writer` flag (the same check as resolve). Comments
+by dante itself or any bot are left out; so are approve-only reviews. The orchestrator reads events only from
+this file and never decides who is a writer.
+
+Usage: python3 -I dante_events.py --repo <owner/name> --issue <n> --out <file outside the work tree>
+       [--artifacts-dir docs/dante]
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dante_resolve import gh_is_writer  # noqa: E402
+
+# Logins dante posts as: in-session posts use the Claude GitHub App token; the failure and cleanup steps
+# use the workflow GITHUB_TOKEN (design 7.2 SP-4).
+SELF_LOGINS = frozenset({"claude[bot]", "github-actions[bot]"})
+CURSOR_RE = re.compile(r"^last_handled_at:[ \t]*(\S+)[ \t]+([0-9]+)[ \t]*$")
+
+
+def parse_cursor(status_text):
+    """`last_handled_at: <created_at> <id>` from the front-matter, or None."""
+    lines = (status_text or "").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return None
+        m = CURSOR_RE.match(line)
+        if m:
+            return (m.group(1), int(m.group(2)))
+    return None
+
+
+def _key(e):
+    return (e["created_at"], int(e["id"]))
+
+
+def select(raw, cursor, is_writer):
+    cache = {}
+
+    def writer(login):
+        if login not in cache:
+            try:
+                cache[login] = bool(is_writer(login))
+            except Exception:
+                cache[login] = False
+        return cache[login]
+
+    out = []
+    for e in sorted(raw, key=_key):
+        if cursor is not None and _key(e) <= cursor:
+            continue
+        if e["author"] in SELF_LOGINS or e.get("author_type") == "Bot" or e["author"].endswith("[bot]"):
+            continue
+        if e["kind"] == "review" and not (e.get("body") or "").strip() and e.get("state") == "APPROVED":
+            continue
+        out.append({"kind": e["kind"], "id": int(e["id"]), "created_at": e["created_at"], "author": e["author"],
+                    "body": e.get("body") or "", "writer": writer(e["author"])})
+    return out
+
+
+def _run(cmd):
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    return p.returncode, p.stdout, p.stderr
+
+
+def _values(text):
+    """Every JSON value in `text` (gh --paginate prints one array per page), arrays flattened."""
+    dec, i, out = json.JSONDecoder(), 0, []
+    text = text.strip()
+    while i < len(text):
+        v, i = dec.raw_decode(text, i)
+        out.extend(v if isinstance(v, list) else [v])
+        while i < len(text) and text[i].isspace():
+            i += 1
+    return out
+
+
+def _gh_list(path):
+    rc, out, err = _run(["gh", "api", "--paginate", path])
+    if rc != 0:
+        raise RuntimeError(f"gh api {path}: {err.strip()}")
+    return _values(out)
+
+
+def _norm(kind, x, when="created_at"):
+    user = x.get("user") or {}
+    return {"kind": kind, "id": x["id"], "created_at": x.get(when) or "", "author": user.get("login", ""),
+            "author_type": user.get("type", ""), "body": x.get("body") or "", "state": x.get("state")}
+
+
+def fetch(repo, issue):
+    raw = [_norm("issue_comment", c) for c in _gh_list(f"repos/{repo}/issues/{issue}/comments?per_page=100")]
+    owner = repo.split("/")[0]
+    prs = _gh_list(f"repos/{repo}/pulls?head={owner}:dante/{issue}&state=open&per_page=100")
+    for pr in prs:
+        n = int(pr["number"])
+        raw += [_norm("pr_comment", c) for c in _gh_list(f"repos/{repo}/issues/{n}/comments?per_page=100")]
+        raw += [_norm("review", c, "submitted_at") for c in _gh_list(f"repos/{repo}/pulls/{n}/reviews?per_page=100")]
+        raw += [_norm("review_comment", c) for c in _gh_list(f"repos/{repo}/pulls/{n}/comments?per_page=100")]
+    return raw
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--issue", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--artifacts-dir", default="docs/dante")
+    a = ap.parse_args(argv)
+    if not re.fullmatch(r"[0-9]+", a.issue) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", a.repo):
+        print("events: bad --issue or --repo", file=sys.stderr)
+        return 2
+    rc, top, _ = _run(["git", "rev-parse", "--show-toplevel"])
+    out = os.path.realpath(a.out)
+    if rc == 0 and top.strip():
+        root = os.path.realpath(top.strip())
+        if out == root or out.startswith(root + os.sep):
+            print("events: --out must be outside the git work tree", file=sys.stderr)
+            return 2
+    rc, status, _ = _run(["git", "show", f"origin/dante/{a.issue}:{a.artifacts_dir}/{a.issue}/status.md"])
+    cursor = parse_cursor(status) if rc == 0 else None
+    try:
+        raw = fetch(a.repo, a.issue)
+    except Exception as e:
+        print(f"events: {e}", file=sys.stderr)
+        return 1
+    events = select(raw, cursor, lambda login: gh_is_writer(a.repo, login))
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump({"cursor": f"{cursor[0]} {cursor[1]}" if cursor else None, "events": events}, f, indent=1)
+    print(f"events: {len(events)} event(s) after cursor {cursor}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

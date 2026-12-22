@@ -1,0 +1,162 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import dante_events as ev  # noqa: E402
+
+
+def item(id, created, author="alice", body="hi", kind="issue_comment", author_type="User", state=None):
+    return {"kind": kind, "id": id, "created_at": created, "author": author, "author_type": author_type,
+            "body": body, "state": state}
+
+
+def all_writers(login):
+    return True
+
+
+class Cursor(unittest.TestCase):
+    def test_parse_cursor(self):
+        text = "---\nstage: planning\nlast_handled_at: 2026-12-22T10:00:00Z 3712345678\n---\nbody\n"
+        self.assertEqual(ev.parse_cursor(text), ("2026-12-22T10:00:00Z", 3712345678))
+
+    def test_parse_cursor_empty_value(self):
+        self.assertIsNone(ev.parse_cursor("---\nlast_handled_at:\n---\n"))
+
+    def test_parse_cursor_missing_key(self):
+        self.assertIsNone(ev.parse_cursor("---\nstage: planning\n---\n"))
+
+    def test_parse_cursor_outside_front_matter_ignored(self):
+        self.assertIsNone(ev.parse_cursor("---\nstage: x\n---\nlast_handled_at: 2026-12-22T10:00:00Z 5\n"))
+
+
+class Select(unittest.TestCase):
+    def test_select_orders_by_created_then_id(self):
+        raw = [item(9, "2026-12-22T10:00:00Z"), item(5, "2026-12-22T10:00:00Z"), item(1, "2026-12-22T11:00:00Z")]
+        self.assertEqual([e["id"] for e in ev.select(raw, None, all_writers)], [5, 9, 1])
+
+    def test_select_after_cursor_strict(self):
+        raw = [item(5, "2026-12-22T10:00:00Z"), item(6, "2026-12-22T10:00:00Z"), item(4, "2026-12-22T09:00:00Z")]
+        got = ev.select(raw, ("2026-12-22T10:00:00Z", 5), all_writers)
+        self.assertEqual([e["id"] for e in got], [6])
+
+    def test_select_excludes_self_and_bots(self):
+        raw = [item(1, "2026-12-22T10:00:00Z", author="claude[bot]", author_type="Bot"),
+               item(2, "2026-12-22T10:00:01Z", author="github-actions[bot]", author_type="Bot"),
+               item(3, "2026-12-22T10:00:02Z", author="dependabot[bot]", author_type="Bot"),
+               item(4, "2026-12-22T10:00:03Z")]
+        self.assertEqual([e["id"] for e in ev.select(raw, None, all_writers)], [4])
+
+    def test_select_writer_flag(self):
+        raw = [item(1, "2026-12-22T10:00:00Z", author="mallory"), item(2, "2026-12-22T10:00:01Z", author="err"),
+               item(3, "2026-12-22T10:00:02Z", author="alice")]
+
+        def is_writer(login):
+            if login == "err":
+                raise RuntimeError("api down")
+            return login == "alice"
+
+        got = {e["id"]: e["writer"] for e in ev.select(raw, None, is_writer)}
+        self.assertEqual(got, {1: False, 2: False, 3: True})
+
+    def test_select_output_shape(self):
+        got = ev.select([item(1, "2026-12-22T10:00:00Z")], None, all_writers)
+        self.assertEqual(got, [{"kind": "issue_comment", "id": 1, "created_at": "2026-12-22T10:00:00Z",
+                                "author": "alice", "body": "hi", "writer": True}])
+
+    def test_select_ignores_bare_approval_review(self):
+        raw = [item(1, "2026-12-22T10:00:00Z", kind="review", body="", state="APPROVED"),
+               item(2, "2026-12-22T10:00:01Z", kind="review", body="nit: rename", state="APPROVED"),
+               item(3, "2026-12-22T10:00:02Z", kind="review", body="", state="CHANGES_REQUESTED")]
+        self.assertEqual([e["id"] for e in ev.select(raw, None, all_writers)], [2, 3])
+
+    def test_self_logins(self):
+        self.assertEqual(ev.SELF_LOGINS, frozenset({"claude[bot]", "github-actions[bot]"}))
+
+
+class Cli(unittest.TestCase):
+    def make_stubs(self, d, status_text, pr_list="[]"):
+        stub = d / "bin"
+        stub.mkdir()
+        comments = [
+            {"id": 11, "created_at": "2026-12-22T10:00:00Z", "user": {"login": "alice", "type": "User"}, "body": "old"},
+            {"id": 12, "created_at": "2026-12-22T10:05:00Z", "user": {"login": "alice", "type": "User"}, "body": "new"},
+            {"id": 13, "created_at": "2026-12-22T10:06:00Z", "user": {"login": "claude[bot]", "type": "Bot"},
+             "body": "plan <!-- dante:plan:5 -->"},
+        ]
+        data = d / "data"
+        data.mkdir()
+        (data / "comments.json").write_text(json.dumps(comments))
+        (data / "pulls.json").write_text(pr_list)
+        (data / "status.md").write_text(status_text)
+        (stub / "gh").write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import sys
+            a = " ".join(sys.argv[1:])
+            if "collaborators/" in a: print("write"); sys.exit(0)
+            if "/issues/5/comments" in a: print(open("{data}/comments.json").read()); sys.exit(0)
+            if "/pulls?" in a: print(open("{data}/pulls.json").read()); sys.exit(0)
+            sys.exit(3)
+            """))
+        (stub / "git").write_text(textwrap.dedent(f"""\
+            #!{sys.executable}
+            import sys
+            a = sys.argv[1:]
+            if a[:2] == ["rev-parse", "--show-toplevel"]: print("{d / 'work'}"); sys.exit(0)
+            if a[:1] == ["show"]:
+                t = open("{data}/status.md").read()
+                if not t: sys.exit(128)
+                print(t, end=""); sys.exit(0)
+            sys.exit(3)
+            """))
+        for f in stub.iterdir():
+            f.chmod(0o755)
+        (d / "work").mkdir()
+        return stub
+
+    def run_cli(self, d, stub, out):
+        env = dict(os.environ, PATH=f"{stub}:{os.environ['PATH']}")
+        return subprocess.run([sys.executable, "-I", str(HERE / "dante_events.py"), "--repo", "o/t", "--issue", "5",
+                               "--out", str(out)], env=env, capture_output=True, text=True, cwd=d / "work")
+
+    def test_cli_end_to_end(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            stub = self.make_stubs(d, "---\nlast_handled_at: 2026-12-22T10:00:00Z 11\n---\n")
+            out = d / "events.json"
+            p = self.run_cli(d, stub, out)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(json.loads(out.read_text()), {
+                "cursor": "2026-12-22T10:00:00Z 11",
+                "events": [{"kind": "issue_comment", "id": 12, "created_at": "2026-12-22T10:05:00Z",
+                            "author": "alice", "body": "new", "writer": True}]})
+
+    def test_cli_no_branch_means_no_cursor(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            stub = self.make_stubs(d, "")
+            out = d / "events.json"
+            p = self.run_cli(d, stub, out)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            got = json.loads(out.read_text())
+            self.assertIsNone(got["cursor"])
+            self.assertEqual([e["id"] for e in got["events"]], [11, 12])
+
+    def test_out_inside_worktree_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            stub = self.make_stubs(d, "")
+            p = self.run_cli(d, stub, d / "work" / "events.json")
+            self.assertEqual(p.returncode, 2)
+            self.assertFalse((d / "work" / "events.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
