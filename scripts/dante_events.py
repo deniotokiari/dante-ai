@@ -140,8 +140,15 @@ def select(raw, cursor, is_writer, plan_at=None):
             command = "approve-stale"
         if w and command in (None, "dante"):
             feedback = True
-        out.append({"kind": e["kind"], "id": int(e["id"]), "created_at": e["created_at"], "author": e["author"],
-                    "body": body, "writer": w, "command": command})
+        o = {"kind": e["kind"], "id": int(e["id"]), "created_at": e["created_at"], "author": e["author"],
+             "body": body, "writer": w, "command": command}
+        if e["kind"] == "review":
+            o["state"] = e.get("state")
+        if e["kind"] == "review_comment":
+            # Replies go to the thread's root comment.
+            o.update(path=e.get("path") or "", line=e.get("line"), in_reply_to=int(e.get("in_reply_to") or e["id"]),
+                     review_id=e.get("review_id"))
+        out.append(o)
     return out
 
 
@@ -171,8 +178,12 @@ def _gh_list(path):
 
 def _norm(kind, x, when="created_at"):
     user = x.get("user") or {}
-    return {"kind": kind, "id": x["id"], "created_at": x.get(when) or "", "author": user.get("login", ""),
-            "author_type": user.get("type", ""), "body": x.get("body") or "", "state": x.get("state")}
+    e = {"kind": kind, "id": x["id"], "created_at": x.get(when) or "", "author": user.get("login", ""),
+         "author_type": user.get("type", ""), "body": x.get("body") or "", "state": x.get("state")}
+    if kind == "review_comment":
+        e.update(path=x.get("path") or "", line=x.get("line"), in_reply_to=x.get("in_reply_to_id"),
+                 review_id=x.get("pull_request_review_id"))
+    return e
 
 
 def fetch(repo, issue):

@@ -117,6 +117,16 @@ class Select(unittest.TestCase):
                item(2, "2026-12-22T10:00:05Z", body="rename it")]
         self.assertEqual([e["command"] for e in ev.select(raw, None, all_writers, plan)], ["approve", None])
 
+    def test_select_issue_comment_has_no_review_keys(self):
+        e = ev.select([item(1, "2026-12-22T10:00:00Z")], None, all_writers)[0]
+        for k in ("path", "line", "in_reply_to", "review_id", "state"):
+            self.assertNotIn(k, e)
+
+    def test_select_review_comment_root_defaults_to_self(self):
+        raw = [dict(item(5, "2026-12-22T10:00:00Z", kind="review_comment"), path="a.py", line=3, review_id=4)]
+        e = ev.select(raw, None, all_writers)[0]
+        self.assertEqual((e["path"], e["line"], e["in_reply_to"], e["review_id"]), ("a.py", 3, 5, 4))
+
     def test_select_ignores_bare_approval_review(self):
         raw = [item(1, "2026-12-22T10:00:00Z", kind="review", body="", state="APPROVED"),
                item(2, "2026-12-22T10:00:01Z", kind="review", body="nit: rename", state="APPROVED"),
@@ -178,7 +188,7 @@ class Classify(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
-    def make_stubs(self, d, status_text, pr_list="[]", branch=False):
+    def make_stubs(self, d, status_text, pr_list="[]", branch=False, reviews=None, rcomments=None):
         stub = d / "bin"
         stub.mkdir()
         comments = [
@@ -191,6 +201,8 @@ class Cli(unittest.TestCase):
         data.mkdir()
         (data / "comments.json").write_text(json.dumps(comments))
         (data / "pulls.json").write_text(pr_list)
+        (data / "reviews.json").write_text(json.dumps(reviews or []))
+        (data / "rcomments.json").write_text(json.dumps(rcomments or []))
         (data / "status.md").write_text(status_text)
         if branch:
             (data / "branch").write_text("1")
@@ -201,6 +213,9 @@ class Cli(unittest.TestCase):
             if "collaborators/" in a: print("write"); sys.exit(0)
             if "/issues/5/comments" in a: print(open("{data}/comments.json").read()); sys.exit(0)
             if "/pulls?" in a: print(open("{data}/pulls.json").read()); sys.exit(0)
+            if "/issues/9/comments" in a: print("[]"); sys.exit(0)
+            if "/pulls/9/reviews" in a: print(open("{data}/reviews.json").read()); sys.exit(0)
+            if "/pulls/9/comments" in a: print(open("{data}/rcomments.json").read()); sys.exit(0)
             sys.exit(3)
             """))
         (stub / "git").write_text(textwrap.dedent(f"""\
@@ -238,6 +253,32 @@ class Cli(unittest.TestCase):
                 "plan_updated_at": "2026-12-22T10:07:00Z",
                 "events": [{"kind": "issue_comment", "id": 12, "created_at": "2026-12-22T10:05:00Z",
                             "author": "alice", "body": "new", "writer": True, "command": None}]})
+
+    def test_cli_review_comment_fields(self):
+        bob = {"login": "bob", "type": "User"}
+        reviews = [{"id": 70, "submitted_at": "2026-12-22T10:10:00Z", "user": bob, "body": "",
+                    "state": "CHANGES_REQUESTED"}]
+        rcomments = [
+            {"id": 81, "created_at": "2026-12-22T10:09:00Z", "user": bob, "body": "rename x", "path": "todo.py",
+             "line": 12, "pull_request_review_id": 70},
+            {"id": 82, "created_at": "2026-12-22T10:09:30Z", "user": bob, "body": "and here", "path": "todo.py",
+             "line": None, "in_reply_to_id": 81, "pull_request_review_id": 70},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            stub = self.make_stubs(d, "---\nlast_handled_at: 2026-12-22T10:05:00Z 12\n---\n", branch=True,
+                                   pr_list=json.dumps([{"number": 9, "head": {"ref": "dante/5"}}]),
+                                   reviews=reviews, rcomments=rcomments)
+            out = d / "events.json"
+            p = self.run_cli(d, stub, out)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            evs = {e["id"]: e for e in json.loads(out.read_text())["events"]}
+        self.assertEqual(evs[70]["state"], "CHANGES_REQUESTED")
+        self.assertNotIn("path", evs[70])
+        self.assertEqual({k: evs[81][k] for k in ("path", "line", "in_reply_to", "review_id")},
+                         {"path": "todo.py", "line": 12, "in_reply_to": 81, "review_id": 70})
+        self.assertEqual(evs[82]["in_reply_to"], 81)
+        self.assertIsNone(evs[82]["line"])
 
     def test_cli_no_branch_means_no_cursor(self):
         with tempfile.TemporaryDirectory() as d:
