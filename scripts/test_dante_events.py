@@ -95,7 +95,27 @@ class Select(unittest.TestCase):
     def test_select_output_shape(self):
         got = ev.select([item(1, "2026-12-22T10:00:00Z")], None, all_writers)
         self.assertEqual(got, [{"kind": "issue_comment", "id": 1, "created_at": "2026-12-22T10:00:00Z",
-                                "author": "alice", "body": "hi", "writer": True}])
+                                "author": "alice", "body": "hi", "writer": True, "command": None}])
+
+    def test_select_approve_after_feedback_in_batch_is_stale(self):
+        plan = "2026-12-22T09:00:00Z"
+        raw = [item(1, "2026-12-22T10:00:00Z", body="rename it"),
+               item(2, "2026-12-22T10:00:05Z", body="/dante approve")]
+        got = ev.select(raw, None, all_writers, plan)
+        self.assertEqual([e["command"] for e in got], [None, "approve-stale"])
+
+    def test_select_approve_after_non_writer_text_still_counts(self):
+        plan = "2026-12-22T09:00:00Z"
+        raw = [item(1, "2026-12-22T10:00:00Z", author="mallory", body="rename it"),
+               item(2, "2026-12-22T10:00:05Z", body="/dante approve")]
+        got = ev.select(raw, None, lambda login: login != "mallory", plan)
+        self.assertEqual([e["command"] for e in got], [None, "approve"])
+
+    def test_select_approve_before_feedback_stays_approve(self):
+        plan = "2026-12-22T09:00:00Z"
+        raw = [item(1, "2026-12-22T10:00:00Z", body="/dante approve"),
+               item(2, "2026-12-22T10:00:05Z", body="rename it")]
+        self.assertEqual([e["command"] for e in ev.select(raw, None, all_writers, plan)], ["approve", None])
 
     def test_select_ignores_bare_approval_review(self):
         raw = [item(1, "2026-12-22T10:00:00Z", kind="review", body="", state="APPROVED"),
@@ -107,6 +127,56 @@ class Select(unittest.TestCase):
         self.assertEqual(ev.SELF_LOGINS, frozenset({"claude[bot]", "github-actions[bot]"}))
 
 
+PLAN_AT = "2026-12-22T10:00:00Z"
+
+
+class Classify(unittest.TestCase):
+    def test_classify_bare_approve_after_plan(self):
+        for body in ("/dante approve", "/dante approve\n", "/dante approve  \n\n"):
+            self.assertEqual(ev.classify(body, True, "2026-12-22T10:00:01Z", PLAN_AT), "approve", body)
+
+    def test_classify_indented_approve_is_code(self):
+        self.assertIsNone(ev.classify("    /dante approve", True, "2026-12-22T10:00:01Z", PLAN_AT))
+
+    def test_classify_approve_before_plan_update(self):
+        self.assertEqual(ev.classify("/dante approve", True, PLAN_AT, PLAN_AT), "approve-stale")
+        self.assertEqual(ev.classify("/dante approve", True, "2026-12-22T09:00:00Z", PLAN_AT), "approve-stale")
+
+    def test_classify_approve_with_text_is_feedback(self):
+        self.assertIsNone(ev.classify("/dante approve but rename it", True, "2026-12-22T10:00:01Z", PLAN_AT))
+        self.assertIsNone(ev.classify("/dante approve\nand rename it", True, "2026-12-22T10:00:01Z", PLAN_AT))
+
+    def test_classify_non_writer_never_command(self):
+        self.assertIsNone(ev.classify("/dante approve", False, "2026-12-22T10:00:01Z", PLAN_AT))
+        self.assertIsNone(ev.classify("/dante go", False, "2026-12-22T10:00:01Z", PLAN_AT))
+
+    def test_classify_dante_start(self):
+        self.assertEqual(ev.classify("/dante fix the list", True, "2026-12-22T10:00:01Z", PLAN_AT), "dante")
+        self.assertIsNone(ev.classify("thanks", True, "2026-12-22T10:00:01Z", PLAN_AT))
+
+    def test_classify_no_plan_yet(self):
+        self.assertEqual(ev.classify("/dante approve", True, "2026-12-22T10:00:01Z", None), "approve-stale")
+
+    def test_plan_updated_at_ignores_spoof(self):
+        comments = [
+            {"id": 1, "user": {"login": "claude[bot]"}, "updated_at": "2026-12-22T09:00:00Z",
+             "body": "old\n\n<!-- dante:plan:5 -->"},
+            {"id": 2, "user": {"login": "claude[bot]"}, "updated_at": "2026-12-22T09:30:00Z",
+             "body": "new\n\n<!-- dante:plan:5 -->"},
+            {"id": 3, "user": {"login": "mallory"}, "updated_at": "2026-12-22T11:00:00Z",
+             "body": "fake\n\n<!-- dante:plan:5 -->"},
+            {"id": 4, "user": {"login": "github-actions[bot]"}, "updated_at": "2026-12-22T11:30:00Z",
+             "body": "x\n\n<!-- dante:plan:5 -->"},
+            {"id": 5, "user": {"login": "claude[bot]"}, "updated_at": "2026-12-22T12:00:00Z",
+             "body": "q\n\n<!-- dante:questions:5 -->"},
+        ]
+        self.assertEqual(ev.plan_updated_at(comments, "5"), "2026-12-22T09:30:00Z")
+        self.assertIsNone(ev.plan_updated_at([], "5"))
+
+    def test_plan_logins(self):
+        self.assertEqual(ev.PLAN_LOGINS, frozenset({"claude[bot]"}))
+
+
 class Cli(unittest.TestCase):
     def make_stubs(self, d, status_text, pr_list="[]", branch=False):
         stub = d / "bin"
@@ -114,8 +184,8 @@ class Cli(unittest.TestCase):
         comments = [
             {"id": 11, "created_at": "2026-12-22T10:00:00Z", "user": {"login": "alice", "type": "User"}, "body": "old"},
             {"id": 12, "created_at": "2026-12-22T10:05:00Z", "user": {"login": "alice", "type": "User"}, "body": "new"},
-            {"id": 13, "created_at": "2026-12-22T10:06:00Z", "user": {"login": "claude[bot]", "type": "Bot"},
-             "body": "plan <!-- dante:plan:5 -->"},
+            {"id": 13, "created_at": "2026-12-22T10:06:00Z", "updated_at": "2026-12-22T10:07:00Z",
+             "user": {"login": "claude[bot]", "type": "Bot"}, "body": "plan <!-- dante:plan:5 -->"},
         ]
         data = d / "data"
         data.mkdir()
@@ -165,8 +235,9 @@ class Cli(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(json.loads(out.read_text()), {
                 "cursor": "2026-12-22T10:00:00Z 11",
+                "plan_updated_at": "2026-12-22T10:07:00Z",
                 "events": [{"kind": "issue_comment", "id": 12, "created_at": "2026-12-22T10:05:00Z",
-                            "author": "alice", "body": "new", "writer": True}]})
+                            "author": "alice", "body": "new", "writer": True, "command": None}]})
 
     def test_cli_no_branch_means_no_cursor(self):
         with tempfile.TemporaryDirectory() as d:

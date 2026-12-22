@@ -96,6 +96,9 @@ def decide(event_name, event, repo, is_writer, pr_head):
         return needs_writer(_result(True, str(iss.get("number", "")), reason="comment"))
 
     if event_name == "pull_request_review":
+        review = event.get("review") or {}
+        if str(review.get("state", "")).lower() == "approved" and not (review.get("body") or "").strip():
+            return _result(False, reason="approve-only review")
         pr = event.get("pull_request") or {}
         head = pr.get("head") or {}
         id_, why = _from_head(head.get("ref"), (head.get("repo") or {}).get("full_name"),

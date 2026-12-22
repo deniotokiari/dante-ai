@@ -12,9 +12,9 @@ on:
         type: number
         required: true
       timeout_minutes:
-        description: Minutes before the run job is stopped.
+        description: Minutes before the run job is stopped. Under 60, the life of the App token (spike SP-10).
         type: number
-        default: 60
+        default: 55
       max_turns:
         description: Claude Code --max-turns for one run.
         type: number
@@ -36,11 +36,11 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      issues: write
       pull-requests: read
     outputs:
       run: ${{ steps.resolve.outputs.run }}
       id: ${{ steps.resolve.outputs.id }}
+      cleanup: ${{ steps.resolve.outputs.cleanup }}
     steps:
       - name: Caller version
         env:
@@ -67,11 +67,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$RUNNER_TEMP/dante-plugin/scripts/dante_resolve.py"
 
+  # In the run's concurrency group, so it never races a run that is still writing labels.
+  cleanup:
+    needs: resolve
+    if: needs.resolve.outputs.cleanup == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: dante-${{ needs.resolve.outputs.id }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+    steps:
+      - name: Fetch the dante plugin at the pinned commit
+        env:
+          REPO: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          d="$RUNNER_TEMP/dante-plugin"
+          git init -q "$d"
+          git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git -C "$d" checkout -q FETCH_HEAD
+
       - name: Cleanup (dante label removed by a writer)
-        if: steps.resolve.outputs.cleanup == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          ISSUE: ${{ steps.resolve.outputs.id }}
+          ISSUE: ${{ needs.resolve.outputs.id }}
         run: python3 -I "$RUNNER_TEMP/dante-plugin/skills/gh-collab/scripts/gh_ops.py" cleanup --repo "$GITHUB_REPOSITORY" --issue "$ISSUE"
 
   run:
@@ -90,16 +111,8 @@ jobs:
     env:
       DANTE_ID: ${{ needs.resolve.outputs.id }}
     steps:
-      - name: Check out the default branch
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-
-      - name: Target setup
-        if: hashFiles('.github/actions/dante-setup/action.yml') != ''
-        uses: ./.github/actions/dante-setup
-
+      # dante's own code first: nothing from the target runs before it, and the "run stopped" step can
+      # always post.
       - name: Fetch the dante plugin at the pinned commit
         env:
           REPO: ${{ job.workflow_repository }}
@@ -109,6 +122,17 @@ jobs:
           git init -q "$d"
           git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
           git -C "$d" checkout -q FETCH_HEAD
+
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false # the action configures its own git auth (spike SP-37)
+
+      - name: Target setup
+        if: hashFiles('.github/actions/dante-setup/action.yml') != ''
+        uses: ./.github/actions/dante-setup
 
       - name: Credential
         env:
@@ -128,11 +152,18 @@ jobs:
       - name: dante
         id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          # Role subagents must run in the foreground: a background dispatch outlives the session's last turn
+          # and its result is lost (live check b1, sandbox run 51187286706).
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: "/dante:run #${{ needs.resolve.outputs.id }}"
           claude_args: --plugin-dir ${{ runner.temp }}/dante-plugin --max-turns ${{ inputs.max_turns }}
+          # No Claude Code attribution paragraph: it would split dante's `Dante-Run:` trailer from the final
+          # trailer block (live check b2).
+          settings: '{"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false}'
 
       # The action revokes its own token when its step ends (spike SP-4), so this step posts with
       # GITHUB_TOKEN, as github-actions[bot].

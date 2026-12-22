@@ -18,11 +18,14 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dante_resolve import gh_is_writer  # noqa: E402
+from dante_resolve import gh_is_writer, is_command  # noqa: E402
 
 # Logins dante posts as: in-session posts use the Claude GitHub App token; the failure and cleanup steps
 # use the workflow GITHUB_TOKEN (design 7.2 SP-4).
 SELF_LOGINS = frozenset({"claude[bot]", "github-actions[bot]"})
+# The plan comment is posted and edited only in-session (claude[bot]); approve ordering and `post --update`
+# trust only these.
+PLAN_LOGINS = frozenset({"claude[bot]"})
 CURSOR_RE = re.compile(r"^last_handled_at:[ \t]*(['\"]?)(\S+)[ \t]+([0-9]+)\1[ \t]*$")
 KEY_RE = re.compile(r"^last_handled_at:[ \t]*(.*?)[ \t]*$")
 DIR_RE = re.compile(r"^artifacts_dir:[ \t]*(\S+)[ \t]*$", re.M)
@@ -84,11 +87,33 @@ def review_comment_times(reviews, comments):
     return out
 
 
+def classify(body, writer, created_at, plan_at):
+    """The event's command: "approve" (a writer's bare `/dante approve` newer than the plan comment's last
+    update), "approve-stale" (a bare approve at or before it, or with no plan yet), "dante" (another `/dante`
+    command), or None (plain text, including an approve with any other text)."""
+    if not writer or not is_command(body):
+        return None
+    if (body or "").rstrip() == "/dante approve":
+        return "approve" if plan_at and created_at > plan_at else "approve-stale"
+    words = (body or "").splitlines()[0].split()
+    if len(words) > 1 and words[1] == "approve":
+        return None
+    return "dante"
+
+
+def plan_updated_at(comments, issue):
+    """`updated_at` of the newest plan comment for this issue by a PLAN_LOGINS login, or None."""
+    mark = f"<!-- dante:plan:{issue} -->"
+    times = [c.get("updated_at") or "" for c in comments
+             if (c.get("user") or {}).get("login") in PLAN_LOGINS and (c.get("body") or "").rstrip().endswith(mark)]
+    return max(times) if times else None
+
+
 def _key(e):
     return (e["created_at"], int(e["id"]))
 
 
-def select(raw, cursor, is_writer):
+def select(raw, cursor, is_writer, plan_at=None):
     cache = {}
 
     def writer(login):
@@ -100,6 +125,7 @@ def select(raw, cursor, is_writer):
         return cache[login]
 
     out = []
+    feedback = False  # a writer's non-approve event earlier in this batch: a later approve predates the revised plan
     for e in sorted(raw, key=_key):
         if cursor is not None and _key(e) <= cursor:
             continue
@@ -107,8 +133,15 @@ def select(raw, cursor, is_writer):
             continue
         if e["kind"] == "review" and not (e.get("body") or "").strip() and e.get("state") == "APPROVED":
             continue
+        w = writer(e["author"])
+        body = e.get("body") or ""
+        command = classify(body, w, e["created_at"], plan_at)
+        if command == "approve" and feedback:
+            command = "approve-stale"
+        if w and command in (None, "dante"):
+            feedback = True
         out.append({"kind": e["kind"], "id": int(e["id"]), "created_at": e["created_at"], "author": e["author"],
-                    "body": e.get("body") or "", "writer": writer(e["author"])})
+                    "body": body, "writer": w, "command": command})
     return out
 
 
@@ -143,7 +176,9 @@ def _norm(kind, x, when="created_at"):
 
 
 def fetch(repo, issue):
-    raw = [_norm("issue_comment", c) for c in _gh_list(f"repos/{repo}/issues/{issue}/comments?per_page=100")]
+    """(normalized events, the issue's raw comments)."""
+    issue_comments = _gh_list(f"repos/{repo}/issues/{issue}/comments?per_page=100")
+    raw = [_norm("issue_comment", c) for c in issue_comments]
     owner = repo.split("/")[0]
     prs = _gh_list(f"repos/{repo}/pulls?head={owner}:dante/{issue}&state=open&per_page=100")
     for pr in prs:
@@ -153,7 +188,7 @@ def fetch(repo, issue):
         raw += [_norm("review", c, "submitted_at") for c in reviews]
         comments = review_comment_times(reviews, _gh_list(f"repos/{repo}/pulls/{n}/comments?per_page=100"))
         raw += [_norm("review_comment", c) for c in comments]
-    return raw
+    return raw, issue_comments
 
 
 def main(argv=None):
@@ -188,13 +223,15 @@ def main(argv=None):
         print(f"events: last_handled_at does not parse ({cursor!r}); refusing to replay every event", file=sys.stderr)
         return 1
     try:
-        raw = fetch(a.repo, a.issue)
+        raw, issue_comments = fetch(a.repo, a.issue)
     except Exception as e:
         print(f"events: {e}", file=sys.stderr)
         return 1
-    events = select(raw, cursor, lambda login: gh_is_writer(a.repo, login))
+    plan_at = plan_updated_at(issue_comments, a.issue)
+    events = select(raw, cursor, lambda login: gh_is_writer(a.repo, login), plan_at)
     with open(out, "w", encoding="utf-8") as f:
-        json.dump({"cursor": f"{cursor[0]} {cursor[1]}" if cursor else None, "events": events}, f, indent=1)
+        json.dump({"cursor": f"{cursor[0]} {cursor[1]}" if cursor else None, "plan_updated_at": plan_at,
+                   "events": events}, f, indent=1)
     print(f"events: {len(events)} event(s) after cursor {cursor}")
     return 0
 

@@ -42,7 +42,17 @@ copy failure becomes an open question, never a stop. Local chat images: ask the 
   - `label --stage <none|needs-input|awaiting-approval|building|in-review>` after every stage change
     (`planning` → `none`). It creates missing labels and keeps at most one stage label.
   - `ensure-dante`, when a `/dante` comment started the run on an unlabeled issue.
-  - `pr`: not in this build in Actions (design step 3(b)); say so.
+  - `pr-state` prints `<none|open|merged|closed> <number or ->` for the newest PR from this repository's own
+    branch `dante/<n>` (fork PRs never count).
+  - `pr-open --base <default> --title-file <file> --body-file <file>` creates the **draft** PR for
+    `dante/<n>`, or updates the body of the open one. It never opens a second: once a PR for the branch was
+    closed or merged, it fails (exit 1). It prints
+    `<number> <url> created|updated`. Fill the body from `templates/pr-body.md` (every section; "none" or
+    "pending" rather than dropping one); with a target PR template, its text comes first. Title: Conventional
+    Commits form (`<type>: <summary>`) when most of the default branch's last 20 subjects use it, else the
+    issue title; write it to its own file, never on the command line.
+  - `pr-ready` takes `--pr` **instead of** `--issue`: `python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/gh-collab/scripts/gh_ops.py"
+    pr-ready --repo "$GITHUB_REPOSITORY" --pr <number>`. It marks the PR ready for review (no-op if it already is).
   A failing `gh_ops.py` (exit ≠ 0) stops the operation: report its stderr line, never retry by hand.
 - **Never** start an output line with `/dante`; quote commands mid-sentence in backticks.
 - Post summaries and links, never whole artifacts.
