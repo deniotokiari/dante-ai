@@ -24,6 +24,10 @@ All notable changes to this project are documented here. The format follows
   (sender trust, event filters, run id), `dante_events.py` (events after the `last_handled_at` cursor),
   `gh_ops.py` (marker comments, stage labels, cleanup), and the orchestrator's Actions mode: label → plan
   comment, replies revise the plan, `/dante approve` posts a placeholder until step 3(b).
+- Actions build (design step 3(b), pre-release): `/dante approve` builds in Actions; the draft PR opens after
+  the first DEV push and is marked ready with `dante:in-review` after QA and REVIEWER; the events step
+  classifies commands (stale and cancelled approves); `gh_ops.py pr-open` / `pr-ready`; a merged PR ends the
+  run with a "done" comment.
 
 ### Fixed
 

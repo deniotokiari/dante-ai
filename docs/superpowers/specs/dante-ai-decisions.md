@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [docs/superpowers/specs/dante-ai-design.md]
-updated: 2026-12-22
+updated: 2026-12-23
 ---
 
 # dante-ai — Decision log
@@ -143,4 +143,18 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Cursor safety (final review) | the events step fails (exit 1) when `dante/<n>` exists without `status.md` or the cursor doesn't parse; quoted values are accepted; `artifacts_dir` is read from the CLAUDE.md dante block | treating an unreadable cursor as "no cursor" (replays every event) | builder |
 | Review-comment order (final review) | a review comment's ordering time is its review's `submitted_at`; one cursor for all kinds | a cursor per event kind (more state in `status.md`) | builder |
 | Logins (final review) | writer logins may contain `_` (Enterprise Managed Users) | rejecting them (dante would never run in EMU orgs) | builder |
+
+**Rev 11 decisions** (taken while building step 3(b), 2026-12-22/23; the step-3(b) plan was approved by the user,
+and the rows marked `builder` came up during the build and await the user's review):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| 3(b) scope | approve → build → draft PR → ready + `dante:in-review` in Actions; the COMMENT review, threads and human-review fixes stay in 3(c) | posting the COMMENT review in 3(b) (needs `SP-11`) | user (plan review) |
+| Approve ordering | the events step classifies commands deterministically against the plan comment's `updated_at`; an approve followed by feedback in the same batch is cancelled | the model comparing timestamps | builder |
+| Draft PR | `gh_ops.py pr-open` finds the open PR by head `dante/<n>` and updates its body, or creates a draft; title and body from files | a marker in the PR body; title on the command line | builder |
+| Timeout [SP-10] | `timeout_minutes` default 55: in-session `gh` fails with HTTP 401 after the App token's hour | keeping 60 (a long run's last posts and labels would fail) | builder (spike) |
+| Foreground subagents | `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` on the action step | orchestrator text asking it to wait (the session exits when its turn ends) | builder (live b1) |
+| Commit attribution | the action's `settings` turns off Claude Code's commit attribution, so `Dante-Run:` stays in the final trailer block | an orchestrator rule (the model adds the paragraph on its own) | builder (live b2) |
+| Hardening from 3(a) | plugin fetched first; cleanup as its own job in the run's concurrency group; `persist-credentials: false` [SP-37]; label DELETE 404 ok; `post --update` only for `claude[bot]`; approve-only reviews end in `resolve`; `resolve` drops `issues: write` | — | builder |
+| PR state | a merged PR posts "done" once and ends; a closed one ends silently | `dante/<id>-r<n>` in 3(b) | builder |
 
