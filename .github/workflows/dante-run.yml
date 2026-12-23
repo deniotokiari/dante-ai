@@ -162,8 +162,13 @@ jobs:
           prompt: "/dante:run #${{ needs.resolve.outputs.id }}"
           claude_args: --plugin-dir ${{ runner.temp }}/dante-plugin --max-turns ${{ inputs.max_turns }}
           # No Claude Code attribution paragraph: it would split dante's `Dante-Run:` trailer from the final
-          # trailer block (live check b2).
-          settings: '{"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false}'
+          # trailer block (live check b2). dante's own scripts are allow-listed by absolute path, so auto mode
+          # never refuses a GitHub write or a push mid-run (live checks c1, c2); gh_ops.py pushes only dante/<id>.
+          settings: >-
+            {"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false,
+            "permissions": {"allow": [
+            "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/gh-collab/scripts/gh_ops.py:*)",
+            "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/gh-collab/scripts/redact.py:*)"]}}
 
       # The action revokes its own token when its step ends (spike SP-4), so this step posts with
       # GITHUB_TOKEN, as github-actions[bot].

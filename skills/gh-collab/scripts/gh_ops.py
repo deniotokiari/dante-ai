@@ -15,6 +15,7 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
                                                      (prints: <review id> posted|exists <inline count>)
   gh_ops.py reply --repo R --pr N --comment-id C --body-file F
   gh_ops.py resolve-threads --repo R --pr N   (prints: <threads resolved>)
+  gh_ops.py push --repo R --issue N   (git push of dante/N, only from branch dante/N)
 """
 import argparse
 import json
@@ -241,6 +242,23 @@ def _comments_file(path):
     return items
 
 
+def push(run_git, issue):
+    """Push branch dante/<issue> to origin, only when it is the current branch: never another ref (the allow-list
+    entry for this script is what lets an Actions run push without a permission prompt)."""
+    head = f"dante/{int(issue)}"
+    branch = run_git(["rev-parse", "--abbrev-ref", "HEAD"]).strip()
+    if branch != head:
+        raise ValueError(f"current branch is {branch!r}, not {head}; not pushing")
+    run_git(["push", "-u", "origin", f"refs/heads/{head}:refs/heads/{head}"])
+
+
+def _real_git(args):
+    p = subprocess.run(["git", *args], capture_output=True, text=True, timeout=300)
+    if p.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args[:2])}: {p.stderr.strip()}")
+    return p.stdout
+
+
 def _real_gh(args, stdin=None):
     p = subprocess.run(["gh", *args], input=stdin, capture_output=True, text=True, timeout=120)
     if p.returncode != 0:
@@ -248,11 +266,11 @@ def _real_gh(args, stdin=None):
     return p.stdout
 
 
-def main(argv=None, run_gh=None):
+def main(argv=None, run_gh=None, run_git=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state", "review-post",
-                 "reply", "resolve-threads"):
+                 "reply", "resolve-threads", "push"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
         if name in ("pr-ready", "review-post", "reply", "resolve-threads"):
@@ -319,6 +337,8 @@ def main(argv=None, run_gh=None):
             print(res["html_url"])
         elif a.cmd == "resolve-threads":
             print(resolve_threads(gh, a.repo, a.pr))
+        elif a.cmd == "push":
+            push(run_git or _real_git, a.issue)
         elif a.cmd == "pr-state":
             state, number = pr_state(gh, a.repo, a.issue)
             print(state, number if number is not None else "-")

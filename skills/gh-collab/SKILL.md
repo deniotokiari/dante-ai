@@ -64,6 +64,9 @@ copy failure becomes an open question, never a stop. Local chat images: ask the 
       event's `in_reply_to`).
     - `resolve-threads --pr <pr>` resolves the open threads that dante started; a human's thread stays, even
       with a dante reply. Prints how many it resolved.
+  - `push --issue <n>` pushes `dante/<n>` to `origin`, only when it is the current branch (Actions mode's only
+    way to push).
+  In Actions mode, write the script's absolute path out (no variables): only that form is allow-listed.
   A failing `gh_ops.py` (exit ≠ 0) stops the operation: report its stderr line, never retry by hand.
 - **Never** start an output line with `/dante`; quote commands mid-sentence in backticks.
 - Post summaries and links, never whole artifacts.

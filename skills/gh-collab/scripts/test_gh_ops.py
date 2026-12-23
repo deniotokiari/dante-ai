@@ -442,5 +442,50 @@ class Reviews(unittest.TestCase):
             self.assertFalse(any("SECRET" in a for a in args), args)
 
 
+
+class FakeGit:
+    def __init__(self, branch, fail=None):
+        self.branch, self.fail, self.calls = branch, fail, []
+
+    def __call__(self, args):
+        self.calls.append(list(args))
+        if args[:2] == ["rev-parse", "--abbrev-ref"]:
+            return self.branch + "\n"
+        if args[:1] == ["push"] and self.fail:
+            raise RuntimeError(self.fail)
+        return ""
+
+
+class Push(unittest.TestCase):
+    def test_push_own_branch(self):
+        git = FakeGit("dante/5")
+        g.push(git, 5)
+        self.assertEqual(git.calls[-1], ["push", "-u", "origin", "refs/heads/dante/5:refs/heads/dante/5"])
+
+    def test_push_refuses_other_branch(self):
+        for branch in ("main", "dante/50", "dante/5-x", "HEAD"):
+            git = FakeGit(branch)
+            with self.assertRaises(ValueError):
+                g.push(git, 5)
+            self.assertFalse(any(c[:1] == ["push"] for c in git.calls), branch)
+
+    def test_push_rejected_raises(self):
+        with self.assertRaises(RuntimeError):
+            g.push(FakeGit("dante/5", fail="git push: rejected (fetch first)"), 5)
+
+    def test_push_cli(self):
+        old = os.environ.get("GITHUB_ACTIONS")
+        os.environ["GITHUB_ACTIONS"] = "true"
+        try:
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(g.main(["push", "--repo", R, "--issue", "5"], run_gh=FakeGh(), run_git=FakeGit("dante/5")), 0)
+                self.assertEqual(g.main(["push", "--repo", R, "--issue", "5"], run_gh=FakeGh(), run_git=FakeGit("main")), 1)
+        finally:
+            if old is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = old
+
+
 if __name__ == "__main__":
     unittest.main()

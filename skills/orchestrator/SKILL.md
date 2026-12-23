@@ -78,6 +78,10 @@ branch, and `origin` always exists.
   own `gh api` read.
 - **Temp files:** run `echo "$RUNNER_TEMP"` once and use that absolute path with the Write tool (it does not
   expand variables).
+- **dante's scripts by absolute path:** run `gh_ops.py` and `redact.py` exactly as
+  `python3 -I <RUNNER_TEMP>/dante-plugin/skills/gh-collab/scripts/<script> …`, with the absolute path written
+  out (no `$RUNNER_TEMP`, no `${CLAUDE_PLUGIN_ROOT}`, no shell variable for the command). Only that form is
+  allow-listed; any other form may be refused.
 - **Commands** come from each event's `command` field; never parse a body for commands yourself:
   - `approve`: a writer's bare `/dante approve`, newer than the plan comment's last update;
   - `approve-stale`: a bare approve at or before that update (or with no plan yet);
@@ -166,7 +170,7 @@ branch, and `origin` always exists.
      review round, add "Changes from review: <one line per change event that is not a review comment:
      what was done, or why not>".
 - **Push** after every commit, yours or a role's (roles commit but never push: you push when one returns):
-  `git push -u origin dante/<n>`. A rejected push → `git fetch origin`,
+  `gh-collab` `push` (`gh_ops.py push --repo <repo> --issue <n>`), never `git push` in Actions mode. A rejected push → `git fetch origin`,
   `git merge origin/dante/<n>` (never rebase), push once more; if that fails too, stop with "push rejected".
 - Never write under `.github/` (the App token can't push workflow files: spike SP-5).
 - **A refused tool call** (a permission denial, in the session or a subagent's result) is never worked
