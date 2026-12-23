@@ -447,5 +447,16 @@ class Checks(unittest.TestCase):
         self.assertFalse([c for c in gh.calls if re.search(r"secrets/[A-Z_]", c[-1])])
 
 
+class LocalOnly(unittest.TestCase):
+    def test_refuses_under_github_actions(self):
+        root = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+        for op in (["detect"], ["write", "--sha", SHA1, "--label", "x"]):
+            p = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/dante_init.py"), *op], cwd=root,
+                               capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "GITHUB_ACTIONS": "true"})
+            self.assertEqual(p.returncode, 2, op)
+            self.assertIn("locally", p.stderr)
+        self.assertFalse((root / ".github").exists())
+
 if __name__ == "__main__":
     unittest.main()

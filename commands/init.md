@@ -24,8 +24,8 @@ error, stop and show the message.
 
 ## 1. Preconditions
 
-Stop, and say why, when any of these is true:
-- the environment variable `GITHUB_ACTIONS` is `true`: init runs only on a person's machine;
+Stop, and say why, when any of these is true (`init` itself refuses to run under GitHub Actions: init runs
+only on a person's machine):
 - the current directory is not inside a git work tree (`git rev-parse --show-toplevel`);
 - `git status --porcelain` prints anything: ask the user to commit or stash first.
 
@@ -130,7 +130,9 @@ no commits beyond `<base_ref>`, or its open PR already has them (`git rev-list o
 is empty): say "dante is already installed at `<label>`: nothing to change" and stop. Otherwise, online, an
 earlier run committed but its push or PR did not happen: skip the commit and go on to step 10.
 
-Otherwise, stage only the files that `write` listed and the composite, then commit. Use the subject
+Otherwise, stage only the files that `write` listed and the composite, then commit with the user's own git
+identity. If git says no identity is configured, stop and tell the user to set `user.name` and `user.email`;
+never choose or pass an identity yourself. Use the subject
 `dante(init): install dante <label>` when there was no caller before `write`, otherwise
 `dante(init): upgrade dante to <label>`. The body
 lists the files.

@@ -11,6 +11,7 @@ merge must leave every byte it does not own untouched. Ops print JSON.
 import argparse
 import fnmatch
 import json
+import os
 import re
 import subprocess
 import sys
@@ -448,6 +449,9 @@ def main(argv=None):
     ck.add_argument("--repo", required=True)
     ck.add_argument("--branch", required=True)
     a = ap.parse_args(argv)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print("dante_init: /dante:init runs locally only, never in GitHub Actions", file=sys.stderr)
+        return 2
     root = Path.cwd()
     try:
         if a.op == "detect":
