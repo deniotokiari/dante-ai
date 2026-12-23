@@ -420,10 +420,43 @@ class Reviews(unittest.TestCase):
                                       "--body-file", str(body)], gh)
             self.assertEqual((code, out.split()), (0, ["77", "posted", "0"]))
 
+    PRC = f"repos/{R}/pulls/9/comments?per_page=100"
+    RMARK = "<!-- dante:reply:5:83 -->"
+
     def test_reply_posts_to_replies_endpoint(self):
-        gh = FakeGh({("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 90, "html_url": "u"}})
-        self.assertEqual(g.reply(gh, R, 9, 81, "fixed in abc"), {"id": 90, "html_url": "u"})
-        self.assertEqual(gh.writes(), [("POST", f"repos/{R}/pulls/9/comments/81/replies", {"body": "fixed in abc"})])
+        gh = FakeGh({("GET", self.PRC): [], ("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 90, "html_url": "u"}})
+        self.assertEqual(g.reply(gh, R, 9, 5, 83, 81, "fixed in abc"), {"posted": True, "id": 90, "html_url": "u"})
+        self.assertEqual(gh.writes(), [("POST", f"repos/{R}/pulls/9/comments/81/replies",
+                                        {"body": "fixed in abc\n\n" + self.RMARK})])
+
+    def test_reply_existing_marker_noop(self):
+        old = {"id": 91, "in_reply_to_id": 81, "user": {"login": "claude[bot]"}, "body": "fixed\n\n" + self.RMARK,
+               "html_url": "u91"}
+        gh = FakeGh({("GET", self.PRC): [old]})
+        self.assertEqual(g.reply(gh, R, 9, 5, 83, 81, "fixed again"), {"posted": False, "id": 91, "html_url": "u91"})
+        self.assertEqual(gh.writes(), [])
+
+    def test_reply_other_event_marker_posts(self):
+        old = {"id": 91, "in_reply_to_id": 81, "user": {"login": "claude[bot]"},
+               "body": "x\n\n<!-- dante:reply:5:82 -->"}
+        gh = FakeGh({("GET", self.PRC): [old], ("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 92}})
+        self.assertTrue(g.reply(gh, R, 9, 5, 83, 81, "fixed")["posted"])
+
+    def test_reply_human_marker_ignored(self):
+        human = {"id": 91, "in_reply_to_id": 81, "user": {"login": "bob"}, "body": "quote " + self.RMARK}
+        gh = FakeGh({("GET", self.PRC): [human], ("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 92}})
+        self.assertTrue(g.reply(gh, R, 9, 5, 83, 81, "fixed")["posted"])
+
+    def test_reply_cli_requires_issue_and_event(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "b.md"
+            body.write_text("fixed")
+            for argv in (["reply", "--repo", R, "--pr", "9", "--comment-id", "81", "--body-file", str(body)],
+                         ["reply", "--repo", R, "--pr", "9", "--issue", "5", "--comment-id", "81",
+                          "--body-file", str(body)]):
+                with self.assertRaises(SystemExit):
+                    with redirect_stderr(io.StringIO()):
+                        g.main(argv, run_gh=FakeGh(), run_git=FakeGit("dante/5"))
 
     def test_resolve_threads_only_dante_started(self):
         gh = FakeGh({("POST", "graphql"): Seq(
@@ -461,10 +494,10 @@ class Reviews(unittest.TestCase):
         self.assertEqual(self.resolved_ids(thread("T1", "claude", body=cur), thread("T2", "claude"), keep=HEAD), ["T2"])
 
     def test_review_texts_never_on_command_line(self):
-        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 1},
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 1}, ("GET", self.PRC): [],
                      ("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 2}})
         g.review_post(gh, R, 9, 5, HEAD, "SECRET-BODY", [{"path": "a", "line": 1, "body": "SECRET-INLINE"}])
-        g.reply(gh, R, 9, 81, "SECRET-REPLY")
+        g.reply(gh, R, 9, 5, 83, 81, "SECRET-REPLY")
         for _, _, _, args in gh.calls:
             self.assertFalse(any("SECRET" in a for a in args), args)
 
@@ -543,6 +576,16 @@ class Pinning(unittest.TestCase):
                      ["push", "--repo", R, "--issue", "6"]):
             gh = FakeGh()
             self.assertEqual(self.run_cli(argv, gh, self.ENV), 1, argv)
+            self.assertEqual(gh.writes(), [])
+
+    def test_reply_pinned_issue(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "b.md"
+            body.write_text("fixed")
+            gh = FakeGh()
+            argv = ["reply", "--repo", R, "--pr", "9", "--issue", "6", "--event-id", "83", "--comment-id", "81",
+                    "--body-file", str(body)]
+            self.assertEqual(self.run_cli(argv, gh, self.ENV), 1)
             self.assertEqual(gh.writes(), [])
 
     def test_other_pr_refused(self):

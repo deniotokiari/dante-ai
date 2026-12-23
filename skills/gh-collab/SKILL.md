@@ -60,8 +60,10 @@ copy failure becomes an open question, never a stop. Local chat images: ask the 
       the same head prints `exists`. Body from `templates/review-body.md`. The comments file is a JSON list of
       `{"path", "line", "body"}`, one per **blocking** `R-n` at its `file:line`; lines GitHub refuses (outside
       the diff) move into the body. Prints `<review id> posted|exists <inline count>`.
-    - `reply --pr <pr> --comment-id <thread root id> --body-file <file>` replies in a review thread (the
-      event's `in_reply_to`).
+    - `reply --pr <pr> --issue <n> --event-id <event id> --comment-id <thread root id> --body-file <file>`
+      replies in a review thread (the event's `in_reply_to`), answering that event. It runs once per event:
+      the reply carries `<!-- dante:reply:<n>:<event id> -->`, and when dante's reply with it is already in
+      the thread, it prints `exists` and posts nothing.
     - `resolve-threads --pr <pr> --issue <n> [--keep-head <sha>]` resolves the open threads that dante started
       for this issue (each inline comment carries dante's review marker); a human's thread, or one from another
       workflow posting as the same App, stays, even with a dante reply. Threads of the review for

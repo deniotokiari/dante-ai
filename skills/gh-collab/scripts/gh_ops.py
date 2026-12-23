@@ -209,11 +209,18 @@ def review_post(run_gh, repo, pr, issue, head, text, comments):
     return {"id": int(res["id"]), "posted": True, "inline": 0}
 
 
-def reply(run_gh, repo, pr, comment_id, text):
-    """Reply in the review thread whose root comment is `comment_id`."""
+def reply(run_gh, repo, pr, issue, event_id, comment_id, text):
+    """Reply in the review thread whose root comment is `comment_id`, answering event `event_id`, once: the reply
+    carries `<!-- dante:reply:<issue>:<event_id> -->`, and when dante's reply with that marker is already in the
+    thread nothing is posted (a later sweep after a lost result can't double-reply)."""
+    mark = f"<!-- dante:reply:{int(issue)}:{int(event_id)} -->"
+    for c in _get_list(run_gh, f"repos/{repo}/pulls/{int(pr)}/comments?per_page=100"):
+        if (c.get("in_reply_to_id") == int(comment_id) and (c.get("user") or {}).get("login") in PLAN_LOGINS
+                and (c.get("body") or "").rstrip().endswith(mark)):
+            return {"posted": False, "id": int(c["id"]), "html_url": c.get("html_url", "")}
     res = json.loads(_send(run_gh, "POST", f"repos/{repo}/pulls/{int(pr)}/comments/{int(comment_id)}/replies",
-                           {"body": text}))
-    return {"id": int(res["id"]), "html_url": res.get("html_url", "")}
+                           {"body": f"{text.rstrip()}\n\n{mark}"}))
+    return {"posted": True, "id": int(res["id"]), "html_url": res.get("html_url", "")}
 
 
 def resolve_threads(run_gh, repo, pr, issue, keep_head=None):
@@ -304,7 +311,7 @@ def main(argv=None, run_gh=None, run_git=None):
         s.add_argument("--repo", required=True)
         if name in ("pr-ready", "review-post", "reply", "resolve-threads"):
             s.add_argument("--pr", required=True, type=int)
-        if name not in ("pr-ready", "reply"):
+        if name != "pr-ready":
             s.add_argument("--issue", required=True, type=int)
         if name == "review-post":
             s.add_argument("--head", required=True)
@@ -314,6 +321,7 @@ def main(argv=None, run_gh=None, run_git=None):
             s.add_argument("--keep-head")
         if name == "reply":
             s.add_argument("--comment-id", required=True, type=int)
+            s.add_argument("--event-id", required=True, type=int)
             s.add_argument("--body-file", required=True)
         if name == "pr-open":
             s.add_argument("--base", required=True)
@@ -365,8 +373,8 @@ def main(argv=None, run_gh=None, run_git=None):
             print(res["id"], "posted" if res["posted"] else "exists", res["inline"])
         elif a.cmd == "reply":
             with open(a.body_file, encoding="utf-8") as f:
-                res = reply(gh, a.repo, a.pr, a.comment_id, f.read())
-            print(res["html_url"])
+                res = reply(gh, a.repo, a.pr, a.issue, a.event_id, a.comment_id, f.read())
+            print(res["html_url"], "posted" if res["posted"] else "exists")
         elif a.cmd == "resolve-threads":
             if a.keep_head and not re.fullmatch(r"[0-9a-f]{40}", a.keep_head):
                 raise ValueError("--keep-head must be a full commit SHA")
