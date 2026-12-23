@@ -1,6 +1,7 @@
 """Tests for dante_init.py. Run: python3 -I -m unittest discover -s scripts -p 'test_*.py'"""
 import difflib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -269,7 +270,8 @@ class Write(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
         p = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/dante_init.py"), "write", "--sha", SHA1,
                             "--label", "pre-v0.1.0", "--artifacts-dir", ".dante"],
-                           cwd=root, capture_output=True, text=True)
+                           cwd=root, capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"})
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)["dependabot"], "created")
         self.assertIn("artifacts_dir: .dante\n", (root / "CLAUDE.md").read_text())
