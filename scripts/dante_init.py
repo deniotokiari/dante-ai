@@ -4,9 +4,12 @@ CLAUDE.md block, and report repo facts. Text is handled line by line: the stdlib
 merge must leave every byte it does not own untouched. Ops print JSON.
 
   python3 -I dante_init.py detect
+  python3 -I dante_init.py pin --version <x.y.z> [--sha <40 hex>]
+  python3 -I dante_init.py checks --repo <owner/name> --branch <default branch>
   python3 -I dante_init.py write --sha <40 hex> --label <label> [--artifacts-dir D] [--prompt-paths P]
 """
 import argparse
+import fnmatch
 import json
 import re
 import subprocess
@@ -214,6 +217,154 @@ def detect(root, run_git):
     }
 
 
+# --- pin and settings checks (read-only gh api) ---------------------------------------------------
+
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+SECRETS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
+TITLE_CHECK = re.compile(r"action-semantic-pull-request|pr-title|commitlint")
+
+
+def _gh_run(args):
+    p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60)
+    return p.returncode, p.stdout, p.stderr
+
+
+UNAVAILABLE = "Upgrade to GitHub Pro"  # the 403 for protection or rulesets on a free plan's private repo
+
+
+def _get(run_gh, path):
+    """(HTTP status, parsed JSON or None) for a GET; never raises on an HTTP error. A 403 that says the plan
+    lacks the feature is reported as 402, so callers can tell "none possible" from "not allowed to read"."""
+    rc, out, err = run_gh(["api", path])
+    if rc == 0:
+        try:
+            return 200, json.loads(out or "null")
+        except ValueError:
+            return 0, None
+    m = re.search(r"HTTP ([0-9]{3})", err or "")
+    st = int(m.group(1)) if m else 0
+    return (402 if st == 403 and UNAVAILABLE in (err or "") else st), None
+
+
+def dante_repo():
+    """owner/name of dante-ai, from the caller template's `uses:` line (one definition)."""
+    m = re.search(r"(?m)^\s*uses:\s*([^/\s]+/[^/\s]+)/\.github/workflows/dante-run\.yml@",
+                  CALLER_TEMPLATE.read_text())
+    return m.group(1)
+
+
+def resolve_pin(run_gh, repo, version, sha):
+    """{"sha", "label"}: the release tag v<version>, or a given commit labelled pre-v<version> (before a release)."""
+    if not VERSION_RE.match(version or ""):
+        raise ValueError(f"bad plugin version: {version!r}")
+    if sha is not None:
+        if not SHA_RE.match(sha):
+            raise ValueError(f"not a 40-hex commit SHA: {sha!r}")
+        return {"sha": sha, "label": f"pre-v{version}"}
+    status, ref = _get(run_gh, f"repos/{repo}/git/ref/tags/v{version}")
+    if status == 404:
+        raise LookupError(f"no release tag v{version}: pass --sha <commit>")
+    if status != 200 or not isinstance(ref, dict):
+        raise LookupError(f"could not read tag v{version} of {repo} (HTTP {status})")
+    obj = ref.get("object") or {}
+    for _ in range(3):
+        if obj.get("type") != "tag":
+            break
+        status, tag = _get(run_gh, f"repos/{repo}/git/tags/{obj.get('sha')}")
+        if status != 200 or not isinstance(tag, dict):
+            raise LookupError(f"could not read annotated tag v{version} (HTTP {status})")
+        obj = tag.get("object") or {}
+    if obj.get("type") != "commit" or not SHA_RE.match(obj.get("sha") or ""):
+        raise LookupError(f"tag v{version} does not point at a commit")
+    return {"sha": obj["sha"], "label": f"v{version}"}
+
+
+def run_checks(run_gh, repo, branch, workflow_texts):
+    """Warnings [{"id", "text"}] about settings that break dante or weaken review. Reads only; changes nothing."""
+    warn = []
+
+    def add(id, text):
+        warn.append({"id": id, "text": text})
+
+    st, perm = _get(run_gh, f"repos/{repo}/actions/permissions")
+    if st != 200 or not isinstance(perm, dict):
+        add("cannot-read:actions-permissions", f"could not read the Actions policy (HTTP {st}); check that Actions "
+            "may run anthropics/claude-code-action and dante-ai's reusable workflow")
+    elif not perm.get("enabled", True):
+        add("actions-disabled", "GitHub Actions is disabled for this repository: dante can't run until it is enabled")
+    elif perm.get("allowed_actions") == "local_only":
+        add("actions-not-allowed", "the Actions policy allows only local actions: allow anthropics/claude-code-action "
+            f"and {dante_repo()}'s reusable workflow")
+    elif perm.get("allowed_actions") == "selected":
+        st, sel = _get(run_gh, f"repos/{repo}/actions/permissions/selected-actions")
+        pats = (sel or {}).get("patterns_allowed") or [] if st == 200 else None
+        if pats is None:
+            add("cannot-read:selected-actions", f"could not read the allowed-actions list (HTTP {st})")
+        else:
+            need = ["anthropics/claude-code-action@v1", f"{dante_repo()}/.github/workflows/dante-run.yml@x"]
+            miss = [n.split("@")[0] for n in need if not any(fnmatch.fnmatchcase(n, p) for p in pats)]
+            if miss:
+                add("actions-not-allowed", "the allowed-actions list blocks " + " and ".join(miss)
+                    + ": add a pattern for each, or dante's run fails at its first step")
+
+    reviews = signed = resolution = queue = unavailable = False
+    st, prot = _get(run_gh, f"repos/{repo}/branches/{branch}/protection")
+    if st == 200 and isinstance(prot, dict):
+        reviews |= ((prot.get("required_pull_request_reviews") or {}).get("required_approving_review_count") or 0) > 0
+        signed |= bool((prot.get("required_signatures") or {}).get("enabled"))
+        resolution |= bool((prot.get("required_conversation_resolution") or {}).get("enabled"))
+    elif st == 402:
+        unavailable = True
+    elif st != 404:
+        add("cannot-read:branch-protection", f"could not read branch protection of {branch} (HTTP {st}; it needs "
+            "admin access): check the warnings below by hand")
+    st, rules = _get(run_gh, f"repos/{repo}/rules/branches/{branch}")
+    if st == 200 and isinstance(rules, list):
+        for r in rules:
+            t, par = r.get("type"), r.get("parameters") or {}
+            if t == "pull_request":
+                reviews |= (par.get("required_approving_review_count") or 0) > 0
+                resolution |= bool(par.get("required_review_thread_resolution"))
+            signed |= t == "required_signatures"
+            queue |= t == "merge_queue"
+    elif st == 402:
+        unavailable = True
+    elif st != 404:
+        add("cannot-read:rulesets", f"could not read the rulesets of {branch} (HTTP {st})")
+    if not reviews:
+        add("no-approving-review", "dante's token can merge its own PRs: human review is a convention here, not a "
+            f"guarantee (design 5.12); add a required approving review on {branch}"
+            + (" (a private repository needs GitHub Pro or a paid plan for that)" if unavailable else ""))
+    if signed:
+        add("signed-commits", f"{branch} requires signed commits: merging dante's PRs may be blocked (design SP-17)")
+    if queue:
+        add("merge-queue", f"{branch} uses a merge queue: dante never enqueues; a human merges its PRs")
+    if resolution:
+        add("conversation-resolution", f"{branch} requires resolved conversations: dante leaves human review threads "
+            "open for you to resolve before merging")
+    if any(TITLE_CHECK.search(t) for t in workflow_texts):
+        add("pr-title-check", "a workflow checks PR titles or commit messages: dante's titles are "
+            "`<type>: <summary>` and its commits `dante(<id>): …`, which may fail it")
+
+    st, info = _get(run_gh, f"repos/{repo}")
+    if st == 200 and isinstance(info, dict) and info.get("delete_branch_on_merge") is False:
+        add("delete-branch-off", "\"Automatically delete head branches\" is off: merged dante/* branches stay "
+            "around; turning it on is recommended")
+
+    st, sec = _get(run_gh, f"repos/{repo}/actions/secrets")
+    if st != 200:
+        add("cannot-read:secrets", f"could not list the repository's secret names (HTTP {st})")
+    else:
+        names = {s.get("name") for s in (sec or {}).get("secrets") or []}
+        ost, osec = _get(run_gh, f"repos/{repo}/actions/organization-secrets")
+        if ost == 200:
+            names |= {s.get("name") for s in (osec or {}).get("secrets") or []}
+        if not names & set(SECRETS):
+            add("no-secret", "no secret CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY: run "
+                "`gh secret set CLAUDE_CODE_OAUTH_TOKEN` yourself (value from `claude setup-token`)")
+    return warn
+
+
 # --- write ----------------------------------------------------------------------------------------
 
 def _read(p):
@@ -253,11 +404,23 @@ def main(argv=None):
     w.add_argument("--label", required=True)
     w.add_argument("--artifacts-dir")
     w.add_argument("--prompt-paths")
+    pn = sub.add_parser("pin")
+    pn.add_argument("--version", required=True)
+    pn.add_argument("--sha")
+    ck = sub.add_parser("checks")
+    ck.add_argument("--repo", required=True)
+    ck.add_argument("--branch", required=True)
     a = ap.parse_args(argv)
     root = Path.cwd()
     try:
         if a.op == "detect":
             res = detect(root, _git(root))
+        elif a.op == "pin":
+            res = resolve_pin(_gh_run, dante_repo(), a.version, a.sha)
+        elif a.op == "checks":
+            wf = root / ".github/workflows"
+            texts = [p.read_text(errors="replace") for p in sorted(wf.glob("*.y*ml"))] if wf.is_dir() else []
+            res = run_checks(_gh_run, a.repo, a.branch, texts)
         else:
             res = write(root, a.sha, a.label, a.artifacts_dir, a.prompt_paths)
     except (ValueError, LookupError) as e:

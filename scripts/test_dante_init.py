@@ -1,6 +1,7 @@
 """Tests for dante_init.py. Run: python3 -I -m unittest discover -s scripts -p 'test_*.py'"""
 import difflib
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -211,6 +212,165 @@ class Write(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(json.loads(p.stdout)["dependabot"], "created")
         self.assertIn("artifacts_dir: .dante\n", (root / "CLAUDE.md").read_text())
+
+
+class FakeGh:
+    """Answers `gh api <path>` from {path: (status, data)}; anything else is a 404. Records every call."""
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, args):
+        self.calls.append(list(args))
+        status, data, *msg = self.answers.get(args[-1], (404, None))
+        if status == 200:
+            return 0, json.dumps(data), ""
+        return 1, "", f"gh: {msg[0] if msg else 'error'} (HTTP {status})"
+
+
+DR = "deniotokiari/dante-ai"
+
+
+class Pin(unittest.TestCase):
+    def test_pin_from_lightweight_tag(self):
+        gh = FakeGh({f"repos/{DR}/git/ref/tags/v0.1.0": (200, {"object": {"type": "commit", "sha": SHA1}})})
+        self.assertEqual(di.resolve_pin(gh, DR, "0.1.0", None), {"sha": SHA1, "label": "v0.1.0"})
+
+    def test_pin_from_annotated_tag(self):
+        gh = FakeGh({f"repos/{DR}/git/ref/tags/v0.1.0": (200, {"object": {"type": "tag", "sha": SHA2}}),
+                     f"repos/{DR}/git/tags/{SHA2}": (200, {"object": {"type": "commit", "sha": SHA1}})})
+        self.assertEqual(di.resolve_pin(gh, DR, "0.1.0", None), {"sha": SHA1, "label": "v0.1.0"})
+
+    def test_pin_sha_given_label_pre(self):
+        gh = FakeGh({})
+        self.assertEqual(di.resolve_pin(gh, DR, "0.1.0", SHA2), {"sha": SHA2, "label": "pre-v0.1.0"})
+        self.assertEqual(gh.calls, [])
+
+    def test_pin_no_tag_raises(self):
+        with self.assertRaisesRegex(LookupError, r"no release tag v0\.1\.0: pass --sha <commit>"):
+            di.resolve_pin(FakeGh({}), DR, "0.1.0", None)
+
+    def test_pin_bad_sha(self):
+        for bad in ("abc", SHA1.upper()):
+            with self.assertRaises(ValueError):
+                di.resolve_pin(FakeGh({}), DR, "0.1.0", bad)
+
+    def test_pin_bad_version(self):
+        with self.assertRaises(ValueError):
+            di.resolve_pin(FakeGh({}), DR, "0.1", None)
+
+
+R, B = "o/n", "main"
+
+
+def clean(**over):
+    a = {f"repos/{R}/actions/permissions": (200, {"enabled": True, "allowed_actions": "all"}),
+         f"repos/{R}/branches/{B}/protection": (200, {"required_pull_request_reviews":
+                                                     {"required_approving_review_count": 1}}),
+         f"repos/{R}/rules/branches/{B}": (200, []),
+         f"repos/{R}": (200, {"delete_branch_on_merge": True}),
+         f"repos/{R}/actions/secrets": (200, {"secrets": [{"name": "CLAUDE_CODE_OAUTH_TOKEN"}]})}
+    a.update(over)
+    return FakeGh(a)
+
+
+def ids(gh, texts=()):
+    return [w["id"] for w in di.run_checks(gh, R, B, list(texts))]
+
+
+class Checks(unittest.TestCase):
+    def test_checks_clean_repo_no_warnings(self):
+        self.assertEqual(ids(clean()), [])
+
+    def test_checks_actions_disabled(self):
+        self.assertIn("actions-disabled", ids(clean(**{f"repos/{R}/actions/permissions": (200, {"enabled": False})})))
+
+    def test_checks_local_only_actions(self):
+        gh = clean(**{f"repos/{R}/actions/permissions": (200, {"enabled": True, "allowed_actions": "local_only"})})
+        self.assertIn("actions-not-allowed", ids(gh))
+
+    def test_checks_selected_actions_blocks_dante(self):
+        sel = {f"repos/{R}/actions/permissions": (200, {"enabled": True, "allowed_actions": "selected"})}
+        ok = clean(**sel, **{f"repos/{R}/actions/permissions/selected-actions":
+                             (200, {"patterns_allowed": ["anthropics/*", "deniotokiari/dante-ai/*"]})})
+        self.assertEqual(ids(ok), [])
+        bad = clean(**sel, **{f"repos/{R}/actions/permissions/selected-actions":
+                              (200, {"patterns_allowed": ["anthropics/claude-code-action@*"]})})
+        w = di.run_checks(bad, R, B, [])
+        self.assertEqual([x["id"] for x in w], ["actions-not-allowed"])
+        self.assertIn("deniotokiari/dante-ai", w[0]["text"])
+
+    def test_checks_no_approving_review(self):
+        self.assertIn("no-approving-review", ids(clean(**{f"repos/{R}/branches/{B}/protection": (404, None)})))
+
+    def test_checks_ruleset_review_count(self):
+        gh = clean(**{f"repos/{R}/branches/{B}/protection": (404, None),
+                      f"repos/{R}/rules/branches/{B}": (200, [{"type": "pull_request", "parameters":
+                                                               {"required_approving_review_count": 0}}])})
+        self.assertIn("no-approving-review", ids(gh))
+        gh = clean(**{f"repos/{R}/branches/{B}/protection": (404, None),
+                      f"repos/{R}/rules/branches/{B}": (200, [{"type": "pull_request", "parameters":
+                                                               {"required_approving_review_count": 2}}])})
+        self.assertNotIn("no-approving-review", ids(gh))
+
+    def test_checks_signed_commits(self):
+        self.assertIn("signed-commits", ids(clean(**{f"repos/{R}/rules/branches/{B}":
+                                                     (200, [{"type": "required_signatures"}])})))
+        prot = {"required_pull_request_reviews": {"required_approving_review_count": 1},
+                "required_signatures": {"enabled": True}}
+        self.assertIn("signed-commits", ids(clean(**{f"repos/{R}/branches/{B}/protection": (200, prot)})))
+
+    def test_checks_merge_queue(self):
+        self.assertIn("merge-queue", ids(clean(**{f"repos/{R}/rules/branches/{B}": (200, [{"type": "merge_queue"}])})))
+
+    def test_checks_conversation_resolution(self):
+        rules = [{"type": "pull_request", "parameters": {"required_approving_review_count": 1,
+                                                         "required_review_thread_resolution": True}}]
+        self.assertIn("conversation-resolution", ids(clean(**{f"repos/{R}/rules/branches/{B}": (200, rules)})))
+        prot = {"required_pull_request_reviews": {"required_approving_review_count": 1},
+                "required_conversation_resolution": {"enabled": True}}
+        self.assertIn("conversation-resolution", ids(clean(**{f"repos/{R}/branches/{B}/protection": (200, prot)})))
+
+    def test_checks_pr_title_check(self):
+        self.assertIn("pr-title-check", ids(clean(), ["uses: amannn/action-semantic-pull-request@v5\n"]))
+        self.assertEqual(ids(clean(), ["run: python -m unittest\n"]), [])
+
+    def test_checks_delete_branch_off(self):
+        self.assertIn("delete-branch-off", ids(clean(**{f"repos/{R}": (200, {"delete_branch_on_merge": False})})))
+
+    def test_checks_no_secret(self):
+        self.assertIn("no-secret", ids(clean(**{f"repos/{R}/actions/secrets": (200, {"secrets": [{"name": "X"}]})})))
+        org = clean(**{f"repos/{R}/actions/secrets": (200, {"secrets": []}),
+                       f"repos/{R}/actions/organization-secrets": (200, {"secrets": [{"name": "ANTHROPIC_API_KEY"}]})})
+        self.assertNotIn("no-secret", ids(org))
+
+    def test_checks_403_is_cannot_read(self):
+        w = di.run_checks(clean(**{f"repos/{R}/actions/secrets": (403, None),
+                                   f"repos/{R}/branches/{B}/protection": (403, None)}), R, B, [])
+        got = [x["id"] for x in w]
+        self.assertIn("cannot-read:secrets", got)
+        self.assertIn("cannot-read:branch-protection", got)
+        self.assertNotIn("no-secret", got)
+
+    def test_checks_free_plan_private_repo_means_no_protection(self):
+        up = (403, None, "Upgrade to GitHub Pro or make this repository public to enable this feature.")
+        w = di.run_checks(clean(**{f"repos/{R}/branches/{B}/protection": up, f"repos/{R}/rules/branches/{B}": up}),
+                          R, B, [])
+        got = [x["id"] for x in w]
+        self.assertEqual(got, ["no-approving-review"])
+        self.assertIn("GitHub Pro", w[0]["text"])
+
+    def test_checks_never_writes(self):
+        gh = clean()
+        di.run_checks(gh, R, B, [])
+        self.assertTrue(gh.calls)
+        for c in gh.calls:
+            self.assertEqual(c[0], "api")
+            self.assertFalse({"-X", "--method", "-f", "-F", "--field", "--raw-field", "--input"} & set(c), c)
+
+    def test_checks_secret_value_never_requested(self):
+        gh = clean()
+        di.run_checks(gh, R, B, [])
+        self.assertFalse([c for c in gh.calls if re.search(r"secrets/[A-Z_]", c[-1])])
 
 
 if __name__ == "__main__":
