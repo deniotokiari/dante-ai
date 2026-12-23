@@ -165,9 +165,13 @@ branch, and `origin` always exists.
      R-…> in round <r>. If the project's CI fails, comment on the PR asking dante to fix it." After a human
      review round, add "Changes from review: <one line per change event that is not a review comment:
      what was done, or why not>".
-- **Push** after every commit: `git push -u origin dante/<n>`. A rejected push → `git fetch origin`,
+- **Push** after every commit, yours or a role's (roles commit but never push: you push when one returns):
+  `git push -u origin dante/<n>`. A rejected push → `git fetch origin`,
   `git merge origin/dante/<n>` (never rebase), push once more; if that fails too, stop with "push rejected".
 - Never write under `.github/` (the App token can't push workflow files: spike SP-5).
+- **A refused tool call** (a permission denial, in the session or a subagent's result) is never worked
+  around and never ends the run silently: stop with options `retry | stop` (`post --kind stopped`, with the
+  command that was refused and the last commit pushed), so the GitHub reader sees it.
 
 ## Step 2: Classify a new intake
 
@@ -355,7 +359,8 @@ files, never make it stale.
    open DEV disputes of QA tests (below).
 2. Read its result (Role results). Then read line 1 of `<dir>qa-report.md`:
    - `Verdict: BLOCKED` → stop with `retry | re-plan | stop` (does not count as a round).
-   - `Verdict: PASS` or `Verdict: FAIL` → `qa_round += 1`; add `qa` to `roles_done` (once); commit.
+   - `Verdict: PASS` or `Verdict: FAIL` → `qa_round += 1`; add `qa` to `roles_done` (once); commit; push if
+     `origin` exists (QA's own commit goes with it).
 3. `PASS` → **Review**.
 4. `FAIL` with `qa_round < 3` → dispatch `dante:dev` with the blocking `QA-n` list (it uses `dev-review-fixes`),
    read its result, then go to step 1.

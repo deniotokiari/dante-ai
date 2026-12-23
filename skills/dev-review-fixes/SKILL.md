@@ -22,6 +22,6 @@ For each item, choose one and record it in `replies:` as `<id>: <outcome>`:
 
 All `dev-implement` rules apply: never delete, skip or loosen tests or lint rules, never edit QA-authored
 tests (listed under "Acceptance tests added" in `qa-report.md`), never write to GitHub, work only on
-`dante/<id>`, and push only if `origin` exists. Leave the work tree clean.
+`dante/<id>`, and never push (the orchestrator pushes after you return). Leave the work tree clean.
 
 Return `done` when every item has an outcome (a dispute is an outcome); `escalate` if any item escalates.
