@@ -171,8 +171,8 @@ branch, and `origin` always exists.
   2. set `stage: in-review`. **Reply sweep:** for each `## Deviations` line still
      `- review: review_comment <root>: pending <ids>` (a round whose replies were lost, for example by a stop
      and `retry` after DEV's push), `reply --issue <n> --event-id <newest of those ids> --comment-id <root>`
-     with "addressed in `<git rev-parse HEAD>`" (plus DEV's reason, if one is recorded), then rewrite the line
-     to its outcome. `reply` posts nothing when that reply exists. Commit, push;
+     with "a review round ran for this comment; see the PR at `<git rev-parse HEAD>`" (plus DEV's reason, if one
+     is recorded; never say it was fixed: the round's result was lost), then rewrite the line to its outcome. `reply` posts nothing when that reply exists. Commit, push;
   3. `pr-open` (body update);
   4. `resolve-threads --pr <pr> --issue <n> --keep-head <sha>` (`<sha>` as in step 5): it resolves only
      threads dante started for this issue, and keeps the current head's review threads open;

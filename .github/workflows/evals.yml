@@ -41,8 +41,9 @@ jobs:
 
       - name: Cases from the base branch
         run: |
-          git checkout "$BASE_SHA" -- evals/
-          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed"
+          # Drop evals/ first: a checkout with a pathspec keeps files the PR added (a new case would run).
+          git rm -rqf --ignore-unmatch evals/ && git checkout "$BASE_SHA" -- evals/
+          git diff --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed"
 
       - name: Install Claude Code
         run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
@@ -56,7 +57,10 @@ jobs:
           set +e
           bash evals/run.sh 2>&1 | tee "$RUNNER_TEMP/evals.out"
           echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
-          echo "report=$(sed -n 's/^report: //p' "$RUNNER_TEMP/evals.out" | tail -1)" >> "$GITHUB_OUTPUT"
+          r=$(sed -n 's/^report: //p' "$RUNNER_TEMP/evals.out" | tail -1)
+          # An aborted run prints no report line but may have written part of one.
+          [ -n "$r" ] || r=$(find evals/reports -mindepth 2 -maxdepth 2 -name report.md 2>/dev/null | sort | tail -1)
+          echo "report=$r" >> "$GITHUB_OUTPUT"
 
       - name: Upload the reports
         if: always()

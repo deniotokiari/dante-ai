@@ -1,6 +1,8 @@
 """Tests for evals_report.py. Run: python3 -I -m unittest discover -s scripts -p 'test_*.py'"""
 import json
 import re
+import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -38,6 +40,9 @@ class Body(unittest.TestCase):
         for path in ("evals/run.sh", ".github/workflows/x.yml", "evals/cases/init.md"):
             b = er.body(REPORT, ["skills/a.md", path], URL)
             self.assertIn("this PR changes its own evaluation", b.split("\n")[1], path)
+
+    def test_body_report_script_change_is_own_evaluation(self):
+        self.assertIn("changes its own evaluation", er.body(REPORT, ["scripts/evals_report.py"], URL))
 
     def test_body_plain_change(self):
         b = er.body(REPORT, ["skills/a.md", "scripts/x.py"], URL)
@@ -92,6 +97,24 @@ class Workflow(unittest.TestCase):
             if "github.event." in line:
                 self.assertRegex(line, r"^\s+(if|group|[A-Z_]+): ", line)
         self.assertIn('git checkout "$BASE_SHA" -- evals/', self.TEXT)
+
+    def test_workflow_base_evals_drops_pr_added_files(self):
+        line = next(l.strip() for l in self.TEXT.split("\n") if "-- evals/" in l)
+        d = Path(tempfile.mkdtemp())
+        sh = lambda c: subprocess.run(c, shell=True, cwd=d, check=True, capture_output=True, text=True).stdout
+        sh("git init -q -b main . && git config user.email t@t && git config user.name t && mkdir -p evals/cases"
+           " && echo a > evals/cases/a.md && git add -A && git commit -qm base")
+        base = sh("git rev-parse HEAD").strip()
+        sh("echo b > evals/cases/b.md && echo changed > evals/cases/a.md && git add -A && git commit -qm head")
+        subprocess.run(line, shell=True, cwd=d, check=True, env={"BASE_SHA": base, "PATH": "/usr/bin:/bin"})
+        self.assertEqual(sorted(p.name for p in (d / "evals/cases").iterdir()), ["a.md"])
+        self.assertEqual((d / "evals/cases/a.md").read_text(), "a\n")
+
+    def test_workflow_changed_files_from_merge_base(self):
+        self.assertIn('git diff --name-only "$BASE_SHA...$HEAD_SHA"', self.TEXT)
+
+    def test_workflow_partial_report_fallback(self):
+        self.assertIn("find evals/reports -mindepth 2 -maxdepth 2 -name report.md", self.TEXT)
 
     def test_workflow_paths_and_concurrency(self):
         for p in ("skills/**", "agents/**", "commands/**", "templates/**", "scripts/**",

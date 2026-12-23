@@ -14,7 +14,7 @@ from pathlib import Path
 
 MARKER = "<!-- dante-ai:evals -->"
 BOT = "github-actions[bot]"
-OWN_EVAL = ("evals/", ".github/")
+OWN_EVAL = ("evals/", ".github/", "scripts/evals_report.py")
 
 
 def body(report_text, changed, run_url):
