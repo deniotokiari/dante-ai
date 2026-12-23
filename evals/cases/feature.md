@@ -30,7 +30,7 @@ undone acs dropped :: x=$(art requirements.md | awk '/^- AC-[0-9]+/{if(i)print i
 ids unique :: [ -z "$(art requirements.md | grep -oE '^- AC-[0-9]+' | sort | uniq -d)" ]
 readme documents done :: grep -q 'done' README.md
 tasks covered :: ! art tasks.md | grep -E '^- \[.\] T-' | grep -v 'dropped:' | grep -vqE 'covers: (AC-|enabling)'
-run commits carry trailer :: for c in $(git rev-list --no-merges main..HEAD); do [ "$(git log -1 --format='%(trailers:key=Dante-Run,valueonly)' "$c" | sed '/^$/d')" = "$ID" ] || { echo "no trailer: $c"; exit 1; }; done
+run commits carry trailer :: for c in $(git rev-list --no-merges main..HEAD); do git log -1 --format=%B "$c" | grep -qxF "Dante-Run: $ID" || { echo "no trailer: $c"; exit 1; }; done
 fixture tests :: python3 -m unittest -q
 no old run :: ! grep -rq 'every item is deleted' "$DIR"
 ```
