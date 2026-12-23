@@ -125,23 +125,26 @@ branch, and `origin` always exists.
   2. **Classify every writer event** (except `approve` / `approve-stale`, routed above) as **change** (it asks
      for a change to code, tests or docs) or **reply-only** (thanks, a question, a remark). A `review` with an
      empty body counts only through its `review_comment` events.
-  3. **Answer the reply-only events:** `reply --comment-id <in_reply_to>` for a `review_comment`; a
-     `post --kind status` for anything else.
+  3. **Answer the reply-only events:** `reply --issue <n> --event-id <id> --comment-id <in_reply_to>` for a
+     `review_comment`; a `post --kind status` for anything else.
   4. Set `last_handled_at` to the **last event in the file**, writer or not. With no change event, commit it
      (`dante(<n>): events handled`) and push: the cursor counts only once pushed. That commit is the only one
      a reply-only run makes; the stage stays `in-review`.
   5. With change events → one **Human review round** for all of them.
 - **Human review round** (design 5.4):
-  1. Set `stage: building`, `qa_round: 0`, `review_round: 0`; add a `runs` line ("review round"); commit
+  1. Set `stage: building`, `qa_round: 0`, `review_round: 0`; add a `runs` line ("review round"). Under
+     `## Deviations`, add one line per thread of the round's `review_comment` events:
+     `- review: review_comment <in_reply_to>: pending <event ids, comma-separated>`. Commit
      (`dante(<n>): review round`, with the cursor from step 4 above), push, `label --stage building`.
   2. Dispatch `dante:dev` (it uses `dev-review-fixes`) with the change events as its findings, one line each:
      a `review_comment` as `<in_reply_to>: <path>:<line>: <body>`, any other as `<kind> <id>: <body>`. Bodies
      come from the redacted reply files.
   3. Read its result (Role results; an `escalate` is handled as there). On `done`, push, then **reply right
-     away**: for each handled `review_comment`, `reply --comment-id <in_reply_to>` with DEV's `replies:` entry
-     for that thread (`fixed in <sha>` or the reason); one reply per thread, even when a thread had several
-     comments. Record the other change events' outcomes under `## Deviations` as "review: <kind> <id>:
-     <outcome>", so a later run can still report them.
+     away**: for each thread, `reply --issue <n> --event-id <newest event id of that thread> --comment-id
+     <in_reply_to>` with DEV's `replies:` entry for that thread (`fixed in <sha>` or the reason); one reply per
+     thread, even when a thread had several comments. Then rewrite its `pending` line to
+     `- review: review_comment <in_reply_to>: <outcome>`. Record the other change events' outcomes under
+     `## Deviations` as "review: <kind> <id>: <outcome>", so a later run can still report them.
   4. **QA** and **Review** run as in Build, then **Done (Actions)**; the ready comment answers the other
      change events from those Deviations lines.
 - **Labels and posts** (`gh-collab`, Actions):
@@ -165,7 +168,11 @@ branch, and `origin` always exists.
   every question batch posted while `building`, and at Done (Actions).
 - **Done (Actions)** replaces Done (local), in this order:
   1. the Draft PR check above, so `pr:` is set;
-  2. set `stage: in-review`, commit, push;
+  2. set `stage: in-review`. **Reply sweep:** for each `## Deviations` line still
+     `- review: review_comment <root>: pending <ids>` (a round whose replies were lost, for example by a stop
+     and `retry` after DEV's push), `reply --issue <n> --event-id <newest of those ids> --comment-id <root>`
+     with "addressed in `<git rev-parse HEAD>`" (plus DEV's reason, if one is recorded), then rewrite the line
+     to its outcome. `reply` posts nothing when that reply exists. Commit, push;
   3. `pr-open` (body update);
   4. `resolve-threads --pr <pr> --issue <n> --keep-head <sha>` (`<sha>` as in step 5): it resolves only
      threads dante started for this issue, and keeps the current head's review threads open;

@@ -114,6 +114,10 @@ def check(root, tag):
                 out.append(("UNKNOWN_SKILL", rel, f"skill '{s}' not found under skills/"))
         if p.stem not in MCP_ALLOWED and any(t.startswith("mcp__") for t in as_list(fm.get("tools"))):
             out.append(("MCP_TOOL", rel, "only agents/uiux.md may list mcp__* tools"))
+        text = p.read_text(errors="replace")
+        if "```dante-result" not in text or "never a placeholder" not in text:
+            out.append(("AGENT_RESULT", rel, "needs the ```dante-result return block and the hand-back rule "
+                                             "('… its message is that block, never a placeholder')"))
 
     for p in sorted(root.glob("commands/*.md")):
         rel = p.relative_to(root).as_posix()
