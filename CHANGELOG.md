@@ -33,6 +33,10 @@ All notable changes to this project are documented here. The format follows
   push → new COMMENT review) with in-thread replies; dante resolves only threads it started;
   `gh_ops.py review-post` / `reply` / `resolve-threads` / `push`; roles commit and the orchestrator pushes;
   dante's scripts are allow-listed in the action and `restrict_untrusted_prs` is off for dante's own PRs.
+- `/dante:init` (design step 3(d), pre-release): installs or upgrades dante through one PR from `dante/init`
+  (caller pinned to a commit, setup composite copied from CI, Dependabot entry, `CLAUDE.md` block), warns
+  about repository settings without changing them, creates the `dante` label; `scripts/dante_init.py` and
+  the install templates; the `py-ci` fixture and the `init` eval case.
 
 ### Fixed
 

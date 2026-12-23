@@ -29,17 +29,21 @@ In the target repo (clean work tree, at least one commit):
 All state lives in `docs/dante/<id>/` on the run's branch (`status.md`, `plan.md`, `qa-report.md`, …), so a
 run resumes in any new session. dante never pushes to your default branch and never merges.
 
-## Use it in GitHub Actions (pre-release, step 3(c))
+## Use it in GitHub Actions (pre-release, step 3(d))
 
 Not ready for real repositories yet: in Actions dante plans, asks and revises the plan, and `/dante approve`
 builds and opens a draft PR that it marks ready after QA and review, with its own COMMENT review (it never
 approves). A review or PR comment that asks for a change gets a fix push and a reply; "thanks" gets a reply.
 To try it in a test repository you own:
 
-1. Install the Claude GitHub App on the repository.
-2. Add the secret `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`.
-3. Copy `templates/workflows/dante.yml` to `.github/workflows/dante.yml`, replacing `__DANTE_SHA__` with a
-   dante-ai commit SHA and `__DANTE_VERSION__` with a label for it.
+1. Install the Claude GitHub App on the repository (https://github.com/apps/claude).
+2. Add the secret yourself: `gh secret set CLAUDE_CODE_OAUTH_TOKEN` (value from `claude setup-token`), or
+   `ANTHROPIC_API_KEY`.
+3. In a clean checkout of the repository, run `/dante:init --sha <dante-ai commit>` (before the first release
+   there is no tag to pin). It needs `gh` logged in with the `workflow` scope. It checks the repository's
+   settings and warns (it never changes them), creates the `dante` label, and opens a PR from `dante/init`
+   with the caller workflow, a setup composite copied from your CI, a Dependabot entry and a `CLAUDE.md`
+   block. Merge it. Run it again to move the pin; with the same pin it changes nothing.
 4. Label an issue `dante`. dante posts a plan; comment to change it, or comment `/dante approve` to build. A
    build that runs past ~50 minutes stops with a comment; comment again to continue.
 
@@ -53,7 +57,12 @@ text are removed by a deterministic script before anything is written, and each 
 ## Uninstall
 
 Remove the plugin (`/plugin uninstall dante`, or stop passing `--plugin-dir`). Run folders under
-`docs/dante/**` may stay as a record. Uninstalling from GitHub Actions is documented with `/dante:init` (design step 3).
+`docs/dante/**` may stay as a record.
+
+From a repository installed with `/dante:init`, delete in one PR: `.github/workflows/dante.yml`,
+`.github/actions/dante-setup/`, the `deniotokiari/dante-ai` entry in `.github/dependabot.yml` and the
+`CLAUDE.md` block between `<!-- dante:begin -->` and `<!-- dante:end -->`; then delete the `dante*` labels.
+Run folders may stay.
 
 ## Develop dante-ai
 

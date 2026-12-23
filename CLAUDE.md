@@ -6,25 +6,27 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 ## Repo state
 - Design steps 1–2 are built: `quick-fix` and `feature` pipelines with all v0 roles (PO, BA, UI/UX, SA, DEV,
   QA, REVIEWER) and the eval runner. Steps 3(a) (Actions: label → plan comment, replies, cursor), 3(b)
-  (approve → build → draft PR → ready) and 3(c) (COMMENT review, PR review → fixes) are built; next is 3(d)
-  (`/dante:init`). Build order: design doc, §7.
+  (approve → build → draft PR → ready), 3(c) (COMMENT review, PR review → fixes) and 3(d) (`/dante:init`)
+  are built; next is step 4 (dogfood: `evals.yml`, `v0.1.0`). Build order: design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
 ## Layout
 - `.claude-plugin/`: `plugin.json` (name `dante`, the only place the version lives) and `marketplace.json`.
-- `commands/` (`/dante:run`, `/dante:approve`), `agents/` (role subagents), `skills/<name>/` (flat; each skill
+- `commands/` (`/dante:run`, `/dante:approve`, `/dante:init`), `agents/` (role subagents), `skills/<name>/` (flat; each skill
   keeps its own templates and scripts). The orchestrator is a skill run by the main session, never a subagent.
 - `scripts/`: `check_repo.py` (manifests, frontmatter, version vs tag, caller template), `dante_resolve.py`
-  and `dante_events.py` (the Actions `resolve` job and events step), with tests. `gh_ops.py` (Actions writes)
+  and `dante_events.py` (the Actions `resolve` job and events step), `dante_init.py` (`/dante:init`'s
+  deterministic half: pin, render, merge, read-only checks), with tests. `gh_ops.py` (Actions writes)
   is in `skills/gh-collab/scripts/`.
-- `.github/workflows/dante-run.yml`: the reusable workflow targets call. `templates/workflows/dante.yml`: the
-  caller template (`__DANTE_SHA__`, `__DANTE_VERSION__`).
+- `.github/workflows/dante-run.yml`: the reusable workflow targets call. `templates/`: files `/dante:init`
+  writes into targets: `workflows/dante.yml` (the caller; `__DANTE_SHA__`, `__DANTE_VERSION__`),
+  `actions/dante-setup/action.yml`, `dependabot.yml`, `claude-md-block.md`.
 - `evals/fixtures/`: tiny sample repos used to check behavior with `claude -p --plugin-dir .`. They have no
   `CLAUDE.md` (design §8 C2).
 - `.claude/skills/`: skills for developing dante-ai itself (not shipped): `docs-garden`.
 - `evals/cases/<name>.md`: behavior cases (fixture, `setup` / `steps` / `checks` blocks; format in design §5.9),
   run by `evals/run.sh`. Reports go to `evals/reports/` (gitignored).
-- Planned, not built yet: the rest of `templates/`, `/dante:init`; full layout in the design doc, §5.1.
+- Planned, not built yet: `evals.yml`, releases; full layout in the design doc, §5.1.
 
 ## Commands
 - All of these run in `ci.yml` (job `checks`):

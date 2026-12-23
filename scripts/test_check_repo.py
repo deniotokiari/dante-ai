@@ -199,5 +199,39 @@ class CheckRepoTest(unittest.TestCase):
         self.assertEqual(check(make_repo({".github/workflows/dante-run.yml": self.RUN_YML}), None), [])
 
 
+    SETUP = "name: dante-setup\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: \"true\"\n"
+    DEPENDABOT = ("version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n"
+                  "    allow:\n      - dependency-name: o/dante-ai\n")
+    BLOCK = "<!-- dante:begin -->\n## dante\nartifacts_dir: {artifacts_dir}\nprompt_paths: {prompt_paths}\n<!-- dante:end -->\n"
+
+    def inst(self, **over):
+        files = {".github/workflows/dante-run.yml": self.RUN_YML, "templates/workflows/dante.yml": self.TEMPLATE,
+                 "templates/actions/dante-setup/action.yml": self.SETUP,
+                 "templates/dependabot.yml": self.DEPENDABOT, "templates/claude-md-block.md": self.BLOCK}
+        files.update(over)
+        return check(make_repo(files), None)
+
+    def test_install_templates_ok(self):
+        self.assertEqual(self.inst(), [])
+
+    def test_install_template_missing(self):
+        f = self.inst(**{"templates/dependabot.yml": None})
+        self.assertEqual(kinds(f), ["BAD_INSTALL_TEMPLATE"])
+        self.assertEqual(f[0][1], "templates/dependabot.yml")
+
+    def test_setup_template_not_composite(self):
+        bad = self.SETUP.replace("using: composite", "using: node20")
+        self.assertEqual(kinds(self.inst(**{"templates/actions/dante-setup/action.yml": bad})), ["BAD_INSTALL_TEMPLATE"])
+
+    def test_dependabot_template_repo_mismatch(self):
+        bad = self.DEPENDABOT.replace("o/dante-ai", "other/dante-ai")
+        self.assertEqual(kinds(self.inst(**{"templates/dependabot.yml": bad})), ["BAD_INSTALL_TEMPLATE"])
+
+    def test_block_template_markers(self):
+        for bad in (self.BLOCK.replace("<!-- dante:end -->\n", ""), self.BLOCK + "<!-- dante:begin -->\n",
+                    self.BLOCK.replace("artifacts_dir: {artifacts_dir}", "artifacts_dir: docs/dante")):
+            self.assertEqual(kinds(self.inst(**{"templates/claude-md-block.md": bad})), ["BAD_INSTALL_TEMPLATE"])
+
+
 if __name__ == "__main__":
     unittest.main()

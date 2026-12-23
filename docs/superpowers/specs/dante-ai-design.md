@@ -171,8 +171,9 @@ docs/
 - The orchestrator invokes role subagents in sequence and passes artifact file paths between them.
 - Label names and colors live in `gh-collab` (no labels file): `skills/gh-collab/scripts/gh_ops.py`, which also
   posts dante's marker comments and opens, updates and readies the draft PR in Actions mode (`pr-open`,
-  `pr-ready`; body skeleton `skills/gh-collab/templates/pr-body.md`). Built so far under `templates/`:
-  `workflows/dante.yml`.
+  `pr-ready`; body skeleton `skills/gh-collab/templates/pr-body.md`). Built under `templates/`:
+  `workflows/dante.yml`, `actions/dante-setup/action.yml`, `dependabot.yml`, `claude-md-block.md`;
+  `/dante:init`'s deterministic half is `scripts/dante_init.py` (`detect`, `pin`, `checks`, `write`).
 
 ### 5.2 Roles
 
@@ -806,7 +807,18 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
      need during the run;
    - idempotent: on an existing install it runs in **upgrade mode**: rewrites the caller from the template
      (keeping input values), bumps the pin, leaves `dante-setup` alone unless asked, and applies the release's
-     Upgrade notes.
+     Upgrade notes. The same pin twice → no diff, no commit, no PR;
+   - **pin:** the release tag `v<plugin version>`; before the first release, `--sha <commit>` with the label
+     `pre-v<version>` (init stops when there is neither);
+   - **checks** are read-only `gh api` calls; a private repo on a free plan (403 "Upgrade to GitHub Pro") counts
+     as "no protection possible", not "can't read". It also checks that the `gh` token has the `workflow`
+     scope (else the push of a workflow file is rejected) and creates the `dante` label when missing (the one
+     write outside the PR; without it no issue can be labelled);
+   - **Dependabot:** an existing `github-actions` entry is left alone (Dependabot refuses a second one for the
+     same directory); the PR body shows the `ignore:` lines that limit it to minor bumps of dante-ai;
+   - **CI-copy:** a matrix collapses to its newest value; `actions/checkout` and the test command are not copied;
+   - **offline mode:** with no `origin` on github.com (evals), init writes and commits on `dante/init` and skips
+     the checks, the label, the push and the PR.
 3. Merge the PR.
 
 **Uninstall** (README section, no command): delete the caller and `dante-setup`, the dante-ai entry in
@@ -1255,9 +1267,12 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |
 | F5 | change vs reply-only at `in-review` is the model's judgement; a remark misread as a change costs one fix round, a change misread as a remark gets a reply only | evals for Actions mode (D1) |
 | F6 | on a PR event the action skips itself when the caller workflow in the PR's merge commit differs from the default branch's (seen right after a caller re-pin); the job stays green and nothing is posted | a check step after the action: no execution log → post "run skipped; comment to retry" |
+| F7 | the Dependabot bump of the caller (dependency name `deniotokiari/dante-ai`, SHA and `# vX.Y.Z` comment) is unverified: Dependabot only bumps to tags, and none exists yet | at `v0.1.0` (step 4) |
+| F8 | a review round stopped after DEV's push (then `retry`) posts no "fixed in" reply in the human's thread: the reply is due right after DEV's push, and the retry resumes after it; the ready comment still names the change | orchestrator: on a review-round retry, reply in each thread of the round's events |
+| F9 | a role subagent may end through Claude Code's `SubagentHandback` with a placeholder instead of its return block (seen once, DEV, Claude Code 2.1.345); the orchestrator stops with `retry` as designed | role prompts: the hand-back message, if any, is the return block |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |
 | A14–A16 | release tag before main CI is green; images in replies; QA `Head:` vs QA's own test commits | build |
-| B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; `dante` label created by init; monorepos; comment language | after dogfooding, as targets report them |
+| B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; monorepos; comment language | after dogfooding, as targets report them |
 | C3, C4 | `GITHUB_TOKEN` tags skip `ci.yml`'s tag check; the marketplace pin points at a tag that exists only after the tag job; the tagged tree may differ from the canary's | step 5 |
 | C5 | no check that a caller-contract change bumps `caller_version` and is marked breaking | step 5 |
 | C7–C8, C10 | where SA records dante-ai decisions (the rev tables); `evals.yml` runs on draft pushes; CLAUDE.md "design only" goes stale | build |
