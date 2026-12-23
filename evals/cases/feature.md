@@ -26,7 +26,7 @@ qa pass :: art qa-report.md | head -1 | grep -qx 'Verdict: PASS'
 review verdict :: art review.md | head -1 | grep -qxE 'Verdict: (PASS|FAIL)'
 done works :: t=$(mktemp -d) && cp todo.py "$t" && cd "$t" && python3 todo.py add a >/dev/null && python3 todo.py done 1 >/dev/null && python3 todo.py list | grep -q '\[x\]'
 undone not built :: t=$(mktemp -d) && cp todo.py "$t" && cd "$t" && python3 todo.py add a >/dev/null && ! python3 todo.py undone 1 >/dev/null 2>&1 && [ "$(python3 todo.py list)" = '1. [ ] a' ]
-undone acs dropped :: x=$(art requirements.md | awk '/^- AC-[0-9]+/{if(i)print i; i=$0; next} /^  /&&i{i=i" "$0; next} {if(i)print i; i=""} END{if(i)print i}' | grep -E '(stdout is|prints|output is) `undone'); [ -n "$x" ] && ! printf '%s\n' "$x" | grep -vq 'dropped:'
+undone acs dropped :: x=$(art requirements.md | awk '/^- AC-[0-9]+/{if(i)print i; i=$0; next} /^  /&&i{i=i" "$0; next} {if(i)print i; i=""} END{if(i)print i}' | grep 'undone'); printf '%s\n' "$x" | grep -q 'dropped:' && ! printf '%s\n' "$x" | grep -v 'dropped:' | grep -qE 'exit code is 0|exits 0'
 ids unique :: [ -z "$(art requirements.md | grep -oE '^- AC-[0-9]+' | sort | uniq -d)" ]
 readme documents done :: grep -q 'done' README.md
 tasks covered :: ! art tasks.md | grep -E '^- \[.\] T-' | grep -v 'dropped:' | grep -vqE 'covers: (AC-|enabling)'
