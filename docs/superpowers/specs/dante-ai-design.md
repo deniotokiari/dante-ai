@@ -1254,6 +1254,7 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F3 | live check a2 (a non-writer comment) has never run: no second account; covered by unit tests only | when a second account exists |
 | F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |
 | F5 | change vs reply-only at `in-review` is the model's judgement; a remark misread as a change costs one fix round, a change misread as a remark gets a reply only | evals for Actions mode (D1) |
+| F6 | on a PR event the action skips itself when the caller workflow in the PR's merge commit differs from the default branch's (seen right after a caller re-pin); the job stays green and nothing is posted | a check step after the action: no execution log → post "run skipped; comment to retry" |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |
 | A14–A16 | release tag before main CI is green; images in replies; QA `Head:` vs QA's own test commits | build |
 | B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; `dante` label created by init; monorepos; comment language | after dogfooding, as targets report them |
