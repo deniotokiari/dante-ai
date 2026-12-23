@@ -6,7 +6,7 @@ updated: 2026-12-23
 
 # dante-ai — Design
 
-Status: active, rev 11 · Date: 2026-12-23 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 12 · Date: 2026-12-23 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -355,7 +355,7 @@ source and tests.
 
 | Skill | Purpose |
 |---|---|
-| `dev-implement` | Execute `tasks.md` (or `plan.md` tasks) in order: test first where the project has tests; commit and push after each task with its tick. Includes a short "when something fails" section (reproduce → hypothesis → fix → verify; stop after 3 failed hypotheses and return `escalate`). No test framework → note "no tests available" unless an SA task adds one. |
+| `dev-implement` | Execute `tasks.md` (or `plan.md` tasks) in order: test first where the project has tests; commit after each task with its tick (roles never push: the orchestrator pushes when a role returns; live check c1). Includes a short "when something fails" section (reproduce → hypothesis → fix → verify; stop after 3 failed hypotheses and return `escalate`). No test framework → note "no tests available" unless an SA task adds one. |
 | `dev-review-fixes` | Address a findings list — `QA-n` from `qa-report.md`, `R-n` from `review.md` (before the PR is ready) or PR review threads (in review). Per item: fix / reply with a reason / escalate. Follow-up commits only; per-thread replies (with commit SHA) go in the return block for the orchestrator to post. |
 
 Rules: small local deviations are allowed and logged in `status.md` and the PR body. Anything that changes
@@ -705,8 +705,14 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   The `run` job fetches the plugin **before** the checkout and the target's setup composite, so no target code
   runs before dante's, and the failure step can always post. The checkout keeps no credentials
   (`persist-credentials: false`, `SP-37`). The action step sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`
-  (role subagents must finish inside the session's turn) and the `settings` input turns off Claude Code's own
-  commit attribution (it would split the `Dante-Run:` trailer from the final trailer block).
+  (role subagents must finish inside the session's turn). The `settings` input turns off Claude Code's own
+  commit attribution (it would split the `Dante-Run:` trailer from the final trailer block) and allow-lists
+  dante's own scripts by absolute path (`gh_ops.py`, `redact.py`), so auto mode never refuses a GitHub write or
+  a push mid-run; in Actions every push goes through `gh_ops.py push`, which pushes only `dante/<id>` from
+  `dante/<id>`. `restrict_untrusted_prs: "false"`: dante's PRs are authored by the Claude App, whose write
+  access the action can't confirm, so the default denies `python3`, `node`, `make`, … on every PR event;
+  `resolve` already requires a same-repo `dante/*` head and a writer sender, and fork PRs stay refused
+  (`allow_fork_prs` off). A refused tool call stops the run with options, posted (never silently).
 - **Cleanup job** (`needs: resolve`, only when `cleanup`): runs in the `dante-<id>` concurrency group, so it
   never races a run that is still writing labels.
 - **Event commands:** the events step classifies each event: `approve` (a writer's bare `/dante approve`,
@@ -719,8 +725,20 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   post with the workflow `GITHUB_TOKEN`, as `github-actions[bot]`.
 - **Build in Actions** (step 3(b)): an `approve` starts Build; the draft PR opens after the first DEV push of
   changes outside `<dir>` (`pr-open`, `status.md` `pr:`), its body is refreshed at every stop and at Done, and
-  Done marks it ready, sets `dante:in-review` and posts a ready comment. Until step 3(c) there is no COMMENT
-  review on the PR, and a writer comment at `in-review` gets a status reply only.
+  Done marks it ready, sets `dante:in-review` and posts a ready comment.
+- **COMMENT review and human review rounds** (step 3(c); spikes `SP-11`, `SP-16`, `SP-20`, `SP-38`):
+  - Done posts the review with `gh_ops.py review-post`: event `COMMENT` only; body = verdicts, rounds and
+    non-blocking `R-n`; inline comments for open blocking `R-n`; anchored on the PR head after Done's push;
+    one per head (marker `<!-- dante:review:<id>:<sha> -->`); inline lines GitHub refuses (HTTP 422) move
+    into the body. Before it, `resolve-threads` resolves open threads that dante started (GraphQL author
+    login `claude`, type `Bot`); a human's thread stays, even with a dante reply.
+  - At `in-review`, each writer event is a **change** or **reply-only** (the orchestrator's call). All change
+    events of a run form one human review round: `qa_round`/`review_round` reset, stage `building`, DEV
+    (`dev-review-fixes`) → QA → REVIEWER → Done; each handled review comment gets one reply in its thread
+    (on `in_reply_to`, the root), the other change events are answered in the ready comment. Reply-only →
+    an in-thread reply or a `status` comment, no commit beyond the cursor. Human review rounds have no cap.
+  - A thread reply arrives as a `COMMENTED` review with an empty body and fires `pull_request_review`
+    (`SP-16`); dante's own replies are skipped by the job `if:` (sender is a bot).
 - **PR state at the first step** (`gh_ops.py pr-state`, PRs from the repository's own `dante/<id>` only):
   merged → one "done: merged in #<pr>" comment, labels cleared, end; closed unmerged → end without writing
   (`dante/<id>-r<n>` comes later). `pr-open` refuses to open a second PR once one was closed or merged.
@@ -1039,7 +1057,9 @@ Hidden marker `<!-- dante:<kind>:<id> -->` as the last line of dante's own comme
 `plan|questions|status|stopped|cleanup`. It counts only on a comment by a `SELF_LOGINS` login
 (`claude[bot]`, `github-actions[bot]`; one definition, in `scripts/dante_events.py`, with `PLAN_LOGINS` =
 `claude[bot]` for the plan comment). Cursor format: 5.5. Events file: `{cursor, plan_updated_at, events: [{kind,
-id, created_at, author, body, writer, command}]}`.
+id, created_at, author, body, writer, command}]}`; a `review` event also has `state`, a `review_comment` event
+`path`, `line`, `review_id` and `in_reply_to` (the thread's root comment). `gh_ops.py` ops: `post`, `label`,
+`ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
 
@@ -1224,6 +1244,8 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F1 | a merged PR whose `Closes #n` closes the issue leaves the stage label (`dante:in-review`) on the closed issue: nothing runs on a closed issue | step 5 (`pull_request: closed` job) |
 | F2 | a build past ~50 min stops at `timeout_minutes` (App token life, `SP-10`) and needs a human comment to continue | after dogfooding (split at the draft PR) |
 | F3 | live check a2 (a non-writer comment) has never run: no second account; covered by unit tests only | when a second account exists |
+| F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |
+| F5 | change vs reply-only at `in-review` is the model's judgement; a remark misread as a change costs one fix round, a change misread as a remark gets a reply only | evals for Actions mode (D1) |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |
 | A14–A16 | release tag before main CI is green; images in replies; QA `Head:` vs QA's own test commits | build |
 | B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; `dante` label created by init; monorepos; comment language | after dogfooding, as targets report them |

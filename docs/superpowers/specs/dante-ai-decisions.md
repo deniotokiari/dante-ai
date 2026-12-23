@@ -159,3 +159,17 @@ and the rows marked `builder` came up during the build and await the user's revi
 | PR state | a merged PR posts "done" once and ends; a closed one ends silently; the state comes from `gh_ops.py pr-state` (own-repo head only) and `pr-open` refuses after a closed or merged PR | `dante/<id>-r<n>` in 3(b); `gh pr list --head` (matches fork branches) | builder (final review) |
 | Approve after feedback | in one events file, an approve after a writer's feedback is `approve-stale` | building on the plan revised in the same run, which the human never saw | builder (final review) |
 
+**Rev 12 decisions** (taken while building step 3(c), 2026-12-23; the step-3(c) plan was approved by the user,
+and the rows marked `builder` came up during the build and await the user's review):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| 3(c) scope | COMMENT review at every Done; human review rounds from reviews, thread comments and PR comments; in-thread replies; resolve dante's own threads | auto-merge and the disarm step (step 7); CI-failure triggers | user (plan review) |
+| Resolved thread, live | proven by `SP-20` and unit tests; a live check only if a run opens a dante thread (gap F4) | forcing a review-cap run in the sandbox | user (plan review) |
+| Thread trigger [SP-16] | no `pull_request_review_comment` trigger: a thread reply fires `pull_request_review`; `caller_version` stays 1 | the extra trigger | builder (spike) |
+| Thread owner [SP-20] | dante's threads = first comment by GraphQL login `claude` **and** type `Bot` | login only (a human could be named `claude`) | builder (spike) |
+| Untrusted-PR restriction | `restrict_untrusted_prs: "false"`: `resolve` already requires a same-repo `dante/*` head and a writer sender; forks stay refused | keeping the default (it denies python3, node, make, … on every event of dante's own App-authored PRs) | user (live c2) |
+| Auto-mode refusals | allow-list `gh_ops.py` and `redact.py` by absolute path; pushes only through `gh_ops.py push` (`dante/<id>` only); roles commit, the orchestrator pushes; a refused call stops with options, posted | `bypassPermissions` (drops the classifier for untrusted issue text); a `git push … dante/` allow rule (a refspec `dante/7:main` matches it) | builder (live c1, c2) |
+| Review anchor | the COMMENT review is anchored on the PR head after Done's push | `review.md`'s `Head:` (inline lines may not match the PR's current diff) | builder (live c2) |
+| Inline fallback | inline comments refused with HTTP 422 move into the review body | failing Done, or dropping the finding | builder |
+

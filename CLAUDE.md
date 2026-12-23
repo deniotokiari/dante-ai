@@ -5,9 +5,9 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 
 ## Repo state
 - Design steps 1–2 are built: `quick-fix` and `feature` pipelines with all v0 roles (PO, BA, UI/UX, SA, DEV,
-  QA, REVIEWER) and the eval runner. Steps 3(a) (Actions: label → plan comment, replies, cursor) and 3(b)
-  (approve → build → draft PR → ready) are built; next is 3(c) (PR review → fixes, COMMENT review). Build
-  order: design doc, §7.
+  QA, REVIEWER) and the eval runner. Steps 3(a) (Actions: label → plan comment, replies, cursor), 3(b)
+  (approve → build → draft PR → ready) and 3(c) (COMMENT review, PR review → fixes) are built; next is 3(d)
+  (`/dante:init`). Build order: design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
 ## Layout
