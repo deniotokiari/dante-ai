@@ -709,7 +709,10 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   commit attribution (it would split the `Dante-Run:` trailer from the final trailer block) and allow-lists
   dante's own scripts by absolute path (`gh_ops.py`, `redact.py`), so auto mode never refuses a GitHub write or
   a push mid-run; in Actions every push goes through `gh_ops.py push`, which pushes only `dante/<id>` from
-  `dante/<id>`. `restrict_untrusted_prs: "false"`: dante's PRs are authored by the Claude App, whose write
+  `dante/<id>`. The allow-listed scripts can't reach beyond the run: with `DANTE_ID` set, `gh_ops.py`
+  refuses any `--repo` but `$GITHUB_REPOSITORY`, any `--issue` but `$DANTE_ID`, and any `--pr` whose head is
+  not `dante/$DANTE_ID` in this repository; the plugin folder is made read-only after the fetch. Only the
+  unquoted absolute path matches the allow rule (a quoted path is refused). `restrict_untrusted_prs: "false"`: dante's PRs are authored by the Claude App, whose write
   access the action can't confirm, so the default denies `python3`, `node`, `make`, … on every PR event;
   `resolve` already requires a same-repo `dante/*` head and a writer sender, and fork PRs stay refused
   (`allow_fork_prs` off). A refused tool call stops the run with options, posted (never silently).
@@ -730,13 +733,18 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   - Done posts the review with `gh_ops.py review-post`: event `COMMENT` only; body = verdicts, rounds and
     non-blocking `R-n`; inline comments for open blocking `R-n`; anchored on the PR head after Done's push;
     one per head (marker `<!-- dante:review:<id>:<sha> -->`); inline lines GitHub refuses (HTTP 422) move
-    into the body. Before it, `resolve-threads` resolves open threads that dante started (GraphQL author
-    login `claude`, type `Bot`); a human's thread stays, even with a dante reply.
-  - At `in-review`, each writer event is a **change** or **reply-only** (the orchestrator's call). All change
-    events of a run form one human review round: `qa_round`/`review_round` reset, stage `building`, DEV
-    (`dev-review-fixes`) → QA → REVIEWER → Done; each handled review comment gets one reply in its thread
-    (on `in_reply_to`, the root), the other change events are answered in the ready comment. Reply-only →
-    an in-thread reply or a `status` comment, no commit beyond the cursor. Human review rounds have no cap.
+    into the body. Each inline comment carries the same marker. Before it, `resolve-threads` resolves open
+    threads that dante started for this issue: first comment by GraphQL login `claude`, type `Bot`, **and**
+    holding this issue's review marker (other workflows post as the same Claude App), except the current
+    head's; a human's thread stays, even with a dante reply.
+  - At `in-review`, in order: an unfinished Done (draft PR, or no dante review for the head) is finished
+    first; every writer event is classified **change** or **reply-only** (the orchestrator's call);
+    reply-only events get an in-thread reply or a `status` comment; the cursor moves to the last event (a
+    reply-only run commits and pushes only that); the change events form one human review round:
+    `qa_round`/`review_round` reset, stage `building`, DEV (`dev-review-fixes`), then each handled review
+    comment gets one reply in its thread (on `in_reply_to`, the root) right after DEV's push, then QA →
+    REVIEWER → Done; the other change events' outcomes go to Deviations and the ready comment. Human review
+    rounds have no cap.
   - A thread reply arrives as a `COMMENTED` review with an empty body and fires `pull_request_review`
     (`SP-16`); dante's own replies are skipped by the job `if:` (sender is a bot).
 - **PR state at the first step** (`gh_ops.py pr-state`, PRs from the repository's own `dante/<id>` only):

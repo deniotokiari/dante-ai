@@ -172,4 +172,7 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Auto-mode refusals | allow-list `gh_ops.py` and `redact.py` by absolute path; pushes only through `gh_ops.py push` (`dante/<id>` only); roles commit, the orchestrator pushes; a refused call stops with options, posted | `bypassPermissions` (drops the classifier for untrusted issue text); a `git push … dante/` allow rule (a refspec `dante/7:main` matches it) | builder (live c1, c2) |
 | Review anchor | the COMMENT review is anchored on the PR head after Done's push | `review.md`'s `Head:` (inline lines may not match the PR's current diff) | builder (live c2) |
 | Inline fallback | inline comments refused with HTTP 422 move into the review body | failing Done, or dropping the finding | builder |
+| dante's threads | each inline comment carries the review marker; `resolve-threads` needs it (and keeps the current head's) | App login and type alone (other `claude-code-action` workflows post as the same App) | builder (final review) |
+| Pinned script args | in an Actions run, `gh_ops.py` accepts only this repo, `DANTE_ID` and its own PR; the plugin folder is read-only | trusting the model's arguments behind an allow-list | builder (final review) |
+| In-review order | finish an unfinished Done, classify all events, answer reply-only, cursor to the last event, one round for the changes; thread replies right after DEV's push | per-event routing (cursor could move back; replies lost if the round stops) | builder (final review) |
 

@@ -122,6 +122,8 @@ jobs:
           git init -q "$d"
           git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
           git -C "$d" checkout -q FETCH_HEAD
+          # Read-only: gh_ops.py and redact.py are allow-listed by path, so the session can't rewrite them.
+          chmod -R a-w "$d"
 
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

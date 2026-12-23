@@ -14,7 +14,9 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
   gh_ops.py review-post --repo R --pr N --issue I --head SHA --body-file F [--comments-file J]
                                                      (prints: <review id> posted|exists <inline count>)
   gh_ops.py reply --repo R --pr N --comment-id C --body-file F
-  gh_ops.py resolve-threads --repo R --pr N   (prints: <threads resolved>)
+  gh_ops.py resolve-threads --repo R --pr N --issue I [--keep-head SHA]   (prints: <threads resolved>)
+In an Actions run (DANTE_ID set) every op is pinned: --repo must be $GITHUB_REPOSITORY, --issue $DANTE_ID, and
+--pr a PR from this repository's own branch dante/$DANTE_ID.
   gh_ops.py push --repo R --issue N   (git push of dante/N, only from branch dante/N)
 """
 import argparse
@@ -175,7 +177,7 @@ THREAD_LOGINS = frozenset({"claude"})
 
 THREADS_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) "
                  "{ pullRequest(number: $number) { reviewThreads(first: 100) { nodes { id isResolved "
-                 "comments(first: 1) { nodes { author { login __typename } } } } } } } }")
+                 "comments(first: 1) { nodes { body author { login __typename } } } } } } } }")
 RESOLVE_MUTATION = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
 
 
@@ -190,8 +192,10 @@ def review_post(run_gh, repo, pr, issue, head, text, comments):
     body = f"{text.rstrip()}\n\n{mark}"
     payload = {"event": "COMMENT", "commit_id": head, "body": body}
     if comments:
-        payload["comments"] = [{"path": c["path"], "line": int(c["line"]), "side": "RIGHT", "body": c["body"]}
-                               for c in comments]
+        # The marker on each inline comment is how resolve-threads tells dante's threads from those of any
+        # other workflow that posts as the same Claude App.
+        payload["comments"] = [{"path": c["path"], "line": int(c["line"]), "side": "RIGHT",
+                                "body": f"{c['body'].rstrip()}\n\n{mark}"} for c in comments]
         try:
             res = json.loads(_send(run_gh, "POST", path, payload))
             return {"id": int(res["id"]), "posted": True, "inline": len(comments)}
@@ -212,8 +216,12 @@ def reply(run_gh, repo, pr, comment_id, text):
     return {"id": int(res["id"]), "html_url": res.get("html_url", "")}
 
 
-def resolve_threads(run_gh, repo, pr):
-    """Resolve open threads that dante started. A human's thread is never touched, even with a dante reply."""
+def resolve_threads(run_gh, repo, pr, issue, keep_head=None):
+    """Resolve open threads that dante started for this issue (first comment by the Claude App and carrying this
+    issue's review marker). A human's thread, or another workflow's, is never touched, even with a dante reply.
+    Threads of the review for `keep_head` stay open: they are the current review's open findings."""
+    prefix = f"<!-- dante:review:{int(issue)}:"
+    keep = f"{prefix}{keep_head} -->" if keep_head else None
     owner, name = repo.split("/")
     data = json.loads(_send(run_gh, "POST", "graphql", {"query": THREADS_QUERY,
                                                        "variables": {"owner": owner, "name": name, "number": int(pr)}}))
@@ -222,7 +230,10 @@ def resolve_threads(run_gh, repo, pr):
     for t in nodes:
         first = (t.get("comments") or {}).get("nodes") or [{}]
         author = first[0].get("author") or {}
+        body = first[0].get("body") or ""
         if t.get("isResolved") or author.get("__typename") != "Bot" or author.get("login") not in THREAD_LOGINS:
+            continue
+        if prefix not in body or (keep and keep in body):
             continue
         _send(run_gh, "POST", "graphql", {"query": RESOLVE_MUTATION, "variables": {"id": t["id"]}})
         done += 1
@@ -266,6 +277,24 @@ def _real_gh(args, stdin=None):
     return p.stdout
 
 
+def _pin(run_gh, a):
+    """In an Actions run (DANTE_ID set by the workflow), refuse any other repo, issue or PR: the allow-list entry for
+    this script skips the permission classifier, so its arguments must not reach beyond this run."""
+    run_id = os.environ.get("DANTE_ID")
+    if not run_id:
+        return
+    own = os.environ.get("GITHUB_REPOSITORY")
+    if own and a.repo != own:
+        raise ValueError(f"--repo {a.repo} is not this repository ({own})")
+    if getattr(a, "issue", None) is not None and str(a.issue) != run_id:
+        raise ValueError(f"--issue {a.issue} is not this run's issue ({run_id})")
+    if getattr(a, "pr", None) is not None:
+        p = json.loads(run_gh(["api", f"repos/{a.repo}/pulls/{int(a.pr)}"]))
+        head = p.get("head") or {}
+        if head.get("ref") != f"dante/{run_id}" or (head.get("repo") or {}).get("full_name") != a.repo:
+            raise ValueError(f"PR #{a.pr} is not this run's PR (head dante/{run_id} in {a.repo})")
+
+
 def main(argv=None, run_gh=None, run_git=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -275,12 +304,14 @@ def main(argv=None, run_gh=None, run_git=None):
         s.add_argument("--repo", required=True)
         if name in ("pr-ready", "review-post", "reply", "resolve-threads"):
             s.add_argument("--pr", required=True, type=int)
-        if name not in ("pr-ready", "reply", "resolve-threads"):
+        if name not in ("pr-ready", "reply"):
             s.add_argument("--issue", required=True, type=int)
         if name == "review-post":
             s.add_argument("--head", required=True)
             s.add_argument("--body-file", required=True)
             s.add_argument("--comments-file")
+        if name == "resolve-threads":
+            s.add_argument("--keep-head")
         if name == "reply":
             s.add_argument("--comment-id", required=True, type=int)
             s.add_argument("--body-file", required=True)
@@ -305,6 +336,7 @@ def main(argv=None, run_gh=None, run_git=None):
         return 2
     gh = run_gh or _real_gh
     try:
+        _pin(gh, a)
         if a.cmd == "post":
             with open(a.body_file, encoding="utf-8") as f:
                 res = post(gh, a.repo, a.issue, a.kind, a.id, f.read(), update=a.update)
@@ -336,7 +368,9 @@ def main(argv=None, run_gh=None, run_git=None):
                 res = reply(gh, a.repo, a.pr, a.comment_id, f.read())
             print(res["html_url"])
         elif a.cmd == "resolve-threads":
-            print(resolve_threads(gh, a.repo, a.pr))
+            if a.keep_head and not re.fullmatch(r"[0-9a-f]{40}", a.keep_head):
+                raise ValueError("--keep-head must be a full commit SHA")
+            print(resolve_threads(gh, a.repo, a.pr, a.issue, keep_head=a.keep_head))
         elif a.cmd == "push":
             push(run_git or _real_git, a.issue)
         elif a.cmd == "pr-state":

@@ -321,8 +321,11 @@ HEAD = "a" * 40
 MARK = f"<!-- dante:review:5:{HEAD} -->"
 
 
-def thread(tid, login, typename="Bot", resolved=False):
-    return {"id": tid, "isResolved": resolved, "comments": {"nodes": [{"author": {"login": login, "__typename": typename}}]}}
+def thread(tid, login, typename="Bot", resolved=False, body=None):
+    if body is None:
+        body = f"R-1 fix\n\n<!-- dante:review:5:{'b' * 40} -->"
+    return {"id": tid, "isResolved": resolved,
+            "comments": {"nodes": [{"author": {"login": login, "__typename": typename}, "body": body}]}}
 
 
 def threads_answer(*nodes):
@@ -339,7 +342,7 @@ class Reviews(unittest.TestCase):
         self.assertEqual(body["event"], "COMMENT")
         self.assertEqual(body["commit_id"], HEAD)
         self.assertTrue(body["body"].endswith(MARK))
-        self.assertEqual(body["comments"], [{"path": "todo.py", "line": 12, "side": "RIGHT", "body": "R-1"}])
+        self.assertEqual(body["comments"], [{"path": "todo.py", "line": 12, "side": "RIGHT", "body": f"R-1\n\n{MARK}"}])
         self.assertEqual(res, {"id": 77, "posted": True, "inline": 1})
 
     def test_review_post_exists_noop(self):
@@ -427,11 +430,35 @@ class Reviews(unittest.TestCase):
             threads_answer(thread("T1", "claude"), thread("T2", "bob", "User"), thread("T3", "claude", resolved=True),
                            thread("T4", "claude", "User")),
             {"data": {"resolveReviewThread": {"thread": {"isResolved": True}}}})})
-        self.assertEqual(g.resolve_threads(gh, R, 9), 1)
+        self.assertEqual(g.resolve_threads(gh, R, 9, 5), 1)
         muts = [b for m, p, b in gh.writes() if "resolveReviewThread" in b["query"]]
         self.assertEqual([b["variables"]["id"] for b in muts], ["T1"])
         q = gh.writes()[0][2]
         self.assertEqual(q["variables"], {"owner": "o", "name": "t", "number": 9})
+
+    def test_inline_comments_carry_marker(self):
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 77}})
+        g.review_post(gh, R, 9, 5, HEAD, "S", [{"path": "a.py", "line": 3, "body": "R-1"}])
+        self.assertTrue(gh.writes()[0][2]["comments"][0]["body"].endswith(MARK))
+
+    def resolved_ids(self, *nodes, keep=None):
+        gh = FakeGh({("POST", "graphql"): Seq(threads_answer(*nodes),
+                                              {"data": {"resolveReviewThread": {"thread": {"isResolved": True}}}})})
+        g.resolve_threads(gh, R, 9, 5, keep_head=keep)
+        return [b["variables"]["id"] for m, p, b in gh.writes() if "resolveReviewThread" in b["query"]]
+
+    def test_resolve_threads_needs_dante_marker(self):
+        # Another claude-code-action workflow posts as the same App: no dante marker, never resolved.
+        self.assertEqual(self.resolved_ids(thread("T1", "claude", body="@claude review: nit"), thread("T2", "claude")),
+                         ["T2"])
+
+    def test_resolve_threads_other_issue_marker_ignored(self):
+        other = f"x\n\n<!-- dante:review:50:{'b' * 40} -->"
+        self.assertEqual(self.resolved_ids(thread("T1", "claude", body=other)), [])
+
+    def test_resolve_threads_keeps_current_head(self):
+        cur = f"R-2\n\n{MARK}"
+        self.assertEqual(self.resolved_ids(thread("T1", "claude", body=cur), thread("T2", "claude"), keep=HEAD), ["T2"])
 
     def test_review_texts_never_on_command_line(self):
         gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 1},
@@ -485,6 +512,58 @@ class Push(unittest.TestCase):
                 os.environ.pop("GITHUB_ACTIONS", None)
             else:
                 os.environ["GITHUB_ACTIONS"] = old
+
+
+
+class Pinning(unittest.TestCase):
+    """In an Actions run (DANTE_ID set), gh_ops only touches this repo, this run's issue and its own PR."""
+
+    def run_cli(self, argv, gh, env):
+        saved = {k: os.environ.get(k) for k in ("GITHUB_ACTIONS", "GITHUB_REPOSITORY", "DANTE_ID")}
+        os.environ.update({"GITHUB_ACTIONS": "true", **env})
+        try:
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return g.main(argv, run_gh=gh, run_git=FakeGit("dante/5"))
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    ENV = {"GITHUB_REPOSITORY": R, "DANTE_ID": "5"}
+
+    def test_other_repo_refused(self):
+        gh = FakeGh()
+        self.assertEqual(self.run_cli(["label", "--repo", "x/y", "--issue", "5", "--stage", "none"], gh, self.ENV), 1)
+        self.assertEqual(gh.writes(), [])
+
+    def test_other_issue_refused(self):
+        for argv in (["label", "--repo", R, "--issue", "6", "--stage", "none"], ["cleanup", "--repo", R, "--issue", "6"],
+                     ["push", "--repo", R, "--issue", "6"]):
+            gh = FakeGh()
+            self.assertEqual(self.run_cli(argv, gh, self.ENV), 1, argv)
+            self.assertEqual(gh.writes(), [])
+
+    def test_other_pr_refused(self):
+        gh = FakeGh({("GET", f"repos/{R}/pulls/8"): {"number": 8, "head": {"ref": "feature", "repo": {"full_name": R}}}})
+        self.assertEqual(self.run_cli(["pr-ready", "--repo", R, "--pr", "8"], gh, self.ENV), 1)
+        self.assertEqual(gh.writes(), [])
+
+    def test_fork_pr_refused(self):
+        gh = FakeGh({("GET", f"repos/{R}/pulls/8"): {"number": 8, "head": {"ref": "dante/5", "repo": {"full_name": "f/t"}}}})
+        self.assertEqual(self.run_cli(["resolve-threads", "--repo", R, "--pr", "8", "--issue", "5"], gh, self.ENV), 1)
+        self.assertEqual(gh.writes(), [])
+
+    def test_own_pr_allowed(self):
+        gh = FakeGh({("GET", f"repos/{R}/pulls/9"): {"number": 9, "draft": False, "node_id": "N9",
+                                                    "head": {"ref": "dante/5", "repo": {"full_name": R}}}})
+        self.assertEqual(self.run_cli(["pr-ready", "--repo", R, "--pr", "9"], gh, self.ENV), 0)
+
+    def test_no_dante_id_no_pinning(self):
+        gh = FakeGh()
+        self.assertEqual(self.run_cli(["label", "--repo", R, "--issue", "6", "--stage", "none"], gh,
+                                      {"GITHUB_REPOSITORY": R}), 0)
 
 
 if __name__ == "__main__":

@@ -22,7 +22,7 @@ branch** (`git show <default>:CLAUDE.md`, between `<!-- dante:begin -->` and `<!
 - Never push to the default branch, force-push, rebase or merge a PR. Work only on the run's branch.
 - Raw intake text and raw replies never touch the work tree. Write them to a temp file outside the repo
   (`$TMPDIR`), redact through `dante:gh-collab`, and write only the redacted text into the repo.
-- Every commit you make: subject `dante(<id>): <what>`, and the body ends with the git trailer line `Dante-Run: <id>`, in one final block with any other trailers (e.g. `Co-Authored-By`; no blank line between them). After each commit, `git push -u origin <branch>` only if remote `origin` exists.
+- Every commit you make: subject `dante(<id>): <what>`, and the body ends with the git trailer line `Dante-Run: <id>`, in one final block with any other trailers (e.g. `Co-Authored-By`; no blank line between them). After each commit, push only if remote `origin` exists: locally `git push -u origin <branch>`; in Actions mode always `gh-collab` `push`, never `git push`.
 - Questions: ask only when a wrong guess would change scope, goals or the plan; otherwise add an
   Assumptions entry. Questions are closed or multiple-choice, each with a proposed default, ≤5 per batch.
 - Never start an output line with `/dante`. Quote commands mid-sentence in backticks.
@@ -111,30 +111,39 @@ branch, and `origin` always exists.
        comment `/dante approve` again to build." No other action.
      - `approve` or `approve-stale` at any other stage → `post --kind status` with the current stage; no
        other action.
-     - Any other writer event at `in-review` → classify it as **change** (it asks for a change to code, tests
-       or docs) or **reply-only** (thanks, a question, a remark). A `review` with an empty body counts only
-       through its `review_comment` events. Change events go to the **Human review round** below, all of them
-       in one round; a reply-only event → `reply --comment-id <in_reply_to>` with a short answer for a
-       `review_comment`, else `post --kind status`, then the cursor. A reply-only event never commits (beyond
-       the cursor), pushes or changes the stage.
+     - Writer events at `in-review` are **not** routed one by one: see **At in-review** below.
      - Anything else → the **resume table** as a reply (mode run).
   3. Set `last_handled_at` to that event (`<created_at> <id>`, unquoted). It is committed with the next commit;
      before the run ends, commit any pending cursor change as `dante(<n>): events handled`.
 
   With **no** writer events: stage `planning` resumes as the resume table says; every other stage posts
   nothing and ends ("nothing new"), after the label rewrite below.
-- **Human review round** (design 5.4), once per run, for every change event in the events file:
-  1. Set `stage: building`, `qa_round: 0`, `review_round: 0`; add a `runs` line ("review round"); set
-     `last_handled_at` to the last change event; commit (`dante(<n>): review round`), push, `label --stage
-     building`.
+- **At in-review**, in this order (stage `in-review` when the run starts):
+  1. **Recover an unfinished Done:** if the PR is still a draft, or has no dante COMMENT review for the
+     current head (`review-post` prints `exists` when it has), run **Done (Actions)** steps 3–7 first. Each of
+     them is safe to repeat.
+  2. **Classify every writer event** (except `approve` / `approve-stale`, routed above) as **change** (it asks
+     for a change to code, tests or docs) or **reply-only** (thanks, a question, a remark). A `review` with an
+     empty body counts only through its `review_comment` events.
+  3. **Answer the reply-only events:** `reply --comment-id <in_reply_to>` for a `review_comment`; a
+     `post --kind status` for anything else.
+  4. Set `last_handled_at` to the **last event in the file**, writer or not. With no change event, commit it
+     (`dante(<n>): events handled`) and push: the cursor counts only once pushed. That commit is the only one
+     a reply-only run makes; the stage stays `in-review`.
+  5. With change events → one **Human review round** for all of them.
+- **Human review round** (design 5.4):
+  1. Set `stage: building`, `qa_round: 0`, `review_round: 0`; add a `runs` line ("review round"); commit
+     (`dante(<n>): review round`, with the cursor from step 4 above), push, `label --stage building`.
   2. Dispatch `dante:dev` (it uses `dev-review-fixes`) with the change events as its findings, one line each:
      a `review_comment` as `<in_reply_to>: <path>:<line>: <body>`, any other as `<kind> <id>: <body>`. Bodies
-     come from the redacted reply files. Read its result (Role results); on `done`, push, then **QA** and
-     **Review** run as in Build, then **Done (Actions)**. An `escalate` stops with options as in Build; the PR
-     stays ready.
-  3. Replies, after Done's push: for each handled `review_comment`, `reply --comment-id <in_reply_to>` with
-     DEV's `replies:` entry for that id (`fixed in <sha>` or the reason); one reply per thread, even when a
-     thread had several comments. The other change events are answered in the ready comment.
+     come from the redacted reply files.
+  3. Read its result (Role results; an `escalate` is handled as there). On `done`, push, then **reply right
+     away**: for each handled `review_comment`, `reply --comment-id <in_reply_to>` with DEV's `replies:` entry
+     for that thread (`fixed in <sha>` or the reason); one reply per thread, even when a thread had several
+     comments. Record the other change events' outcomes under `## Deviations` as "review: <kind> <id>:
+     <outcome>", so a later run can still report them.
+  4. **QA** and **Review** run as in Build, then **Done (Actions)**; the ready comment answers the other
+     change events from those Deviations lines.
 - **Labels and posts** (`gh-collab`, Actions):
   - after every `stage` change, `label --stage <stage>` (`planning` → `none`); and once before every
     Actions run ends, even "nothing new", `label --stage <stage from status.md>`, so a label left by a
@@ -158,7 +167,8 @@ branch, and `origin` always exists.
   1. the Draft PR check above, so `pr:` is set;
   2. set `stage: in-review`, commit, push;
   3. `pr-open` (body update);
-  4. `resolve-threads --pr <pr>` (only threads dante started);
+  4. `resolve-threads --pr <pr> --issue <n> --keep-head <sha>` (`<sha>` as in step 5): it resolves only
+     threads dante started for this issue, and keeps the current head's review threads open;
   5. `review-post --pr <pr> --issue <n> --head <sha>`, where `<sha>` is `git rev-parse HEAD` after step 2's
      push (the PR's head, so inline lines match its diff, and a re-run with no new push finds its review);
      the body from `gh-collab`'s
