@@ -159,8 +159,9 @@ branch, and `origin` always exists.
   2. set `stage: in-review`, commit, push;
   3. `pr-open` (body update);
   4. `resolve-threads --pr <pr>` (only threads dante started);
-  5. `review-post --pr <pr> --issue <n> --head <sha>`, where `<sha>` is the full SHA on `review.md`'s `Head:`
-     line; the body from `gh-collab`'s
+  5. `review-post --pr <pr> --issue <n> --head <sha>`, where `<sha>` is `git rev-parse HEAD` after step 2's
+     push (the PR's head, so inline lines match its diff, and a re-run with no new push finds its review);
+     the body from `gh-collab`'s
      `templates/review-body.md`, and a comments file with one `{"path", "line", "body"}` per **blocking**
      `R-n` still open (its `file:line` from `review.md`; none when the review passed). Never approve or
      request changes;
