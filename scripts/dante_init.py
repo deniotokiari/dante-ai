@@ -48,7 +48,7 @@ def _indent(line):
 def _children(lines, key):
     """(start, end) of the lines under the first `<indent>key:` line nested in `jobs:` → `dante:`."""
     for i, line in enumerate(lines):
-        if line.strip() == key + ":":
+        if re.match(r"^\s*" + key + r":\s*(#.*)?\r?$", line):
             ind, j = _indent(line), i + 1
             while j < len(lines) and (not lines[j].strip() or _indent(lines[j]) > ind):
                 j += 1
@@ -74,6 +74,8 @@ def _entries(lines):
 def _merge_block(new_lines, old_lines, key, keep):
     """Carry entries of `key` from the old caller into the new one: old values win for keys in `keep(k)`."""
     nb, ob = _children(new_lines, key), _children(old_lines, key)
+    if any(re.match(r"^\s*" + key + r":\s*[^\s#]", l) for l in old_lines):
+        raise ValueError(f"the existing caller writes '{key}:' inline; rewrite it as a block, then run init again")
     if not nb or not ob:
         return new_lines
     new_e = _entries(new_lines[nb[0]:nb[1]])
@@ -112,9 +114,9 @@ def merge_dependabot(text, template, renovate):
     if text is None:
         return template, "created"
     repo = re.search(r"dependency-name:\s*(\S+)", template).group(1)
-    if re.search(r"(?m)^\s*-?\s*dependency-name:\s*['\"]?" + re.escape(repo) + r"['\"]?\s*$", text):
+    if re.search(r"(?m)^\s*-?\s*dependency-name:\s*['\"]?" + re.escape(repo) + r"['\"]?\s*(#.*)?$", text):
         return None, "present"
-    if re.search(r"(?m)^\s*-?\s*package-ecosystem:\s*['\"]?github-actions['\"]?\s*$", text):
+    if re.search(r"(?m)^\s*-?\s*package-ecosystem:\s*['\"]?github-actions['\"]?\s*(#.*)?$", text):
         return None, "existing-github-actions"
     lines = text.split("\n")
     start = next((i for i, l in enumerate(lines) if re.match(r"^updates:\s*(#.*)?$", l)), None)
@@ -146,12 +148,22 @@ def _check_dir(d):
         raise ValueError(f"artifacts_dir must be a relative path inside the repo: {d!r}")
 
 
+def _check_paths(paths):
+    for p in (paths or "").split(" "):
+        if p and (not DIR_RE.match(p.rstrip("/")) or any(x == ".." for x in p.split("/"))):
+            raise ValueError(f"prompt_paths must be relative paths separated by spaces: {p!r}")
+
+
 def _block_values(text):
-    b, e = text.find(BEGIN), text.find(END)
-    if b < 0 or e < b:
+    """The block's key values; None with no markers; ValueError unless exactly one BEGIN comes before one END."""
+    nb, ne = text.count(BEGIN), text.count(END)
+    if nb == ne == 0:
         return None
+    b, e = text.find(BEGIN), text.find(END)
+    if nb != 1 or ne != 1 or e < b:
+        raise ValueError(f"CLAUDE.md has broken dante markers (need one {BEGIN} before one {END}): fix it by hand")
     vals = {}
-    for line in text[b:e].split("\n"):
+    for line in text[b:e].replace("\r", "").split("\n"):
         m = re.match(r"^(" + "|".join(BLOCK_KEYS) + r"):[ \t]*(.*?)[ \t]*$", line)
         if m:
             vals[m.group(1)] = m.group(2)
@@ -162,15 +174,16 @@ def merge_claude_md(text, block, artifacts_dir, prompt_paths):
     """CLAUDE.md with the dante block; an existing block's values win, text outside the markers is kept."""
     old = _block_values(text) if text else None
     vals = {"artifacts_dir": artifacts_dir, "prompt_paths": prompt_paths or ""}
-    if old:
+    if old is not None:
         vals.update({k: v for k, v in old.items() if k in ("artifacts_dir", "prompt_paths")})
     _check_dir(vals["artifacts_dir"])
+    _check_paths(vals["prompt_paths"])
     rendered = block.replace("{artifacts_dir}", vals["artifacts_dir"])
-    rendered = re.sub(r"(?m)^prompt_paths: \{prompt_paths\}$", ("prompt_paths: " + vals["prompt_paths"]).rstrip(),
-                      rendered)
-    if old and "stitch" in old:
+    line = ("prompt_paths: " + vals["prompt_paths"]).rstrip()
+    rendered = re.sub(r"(?m)^prompt_paths: \{prompt_paths\}$", lambda m: line, rendered)
+    if old and "stitch" in old and re.match(r"^[A-Za-z0-9_-]*$", old["stitch"]):
         rendered = rendered.replace(END, f"stitch: {old['stitch']}\n{END}")
-    if old:
+    if old is not None:
         b, e = text.find(BEGIN), text.find(END) + len(END)
         inner = rendered[rendered.find(BEGIN):rendered.find(END) + len(END)]
         return text[:b] + inner + text[e:]
@@ -188,14 +201,31 @@ def _git(root):
     return run_git
 
 
-def detect(root, run_git):
+def _default_branch(run_git, has_origin):
+    """origin's HEAD (local ref, else asked of the remote); offline: init.defaultBranch, main or master if they
+    exist, else the current branch. Never a dante/* branch."""
     rc, out = run_git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-    default = out.strip().split("/", 1)[1] if rc == 0 and "/" in out.strip() else ""
-    if not default:
-        rc, out = run_git(["branch", "--show-current"])
-        default = out.strip() if rc == 0 and out.strip() else "main"
+    if rc == 0 and "/" in out.strip():
+        return out.strip().split("/", 1)[1]
+    if has_origin:
+        rc, out = run_git(["ls-remote", "--symref", "origin", "HEAD"])
+        m = re.search(r"(?m)^ref: refs/heads/(\S+)\s+HEAD$", out) if rc == 0 else None
+        if m:
+            return m.group(1)
+    rc, out = run_git(["config", "init.defaultBranch"])
+    names = ([out.strip()] if rc == 0 and out.strip() else []) + ["main", "master"]
+    for n in names:
+        if run_git(["rev-parse", "--verify", "-q", f"refs/heads/{n}"])[0] == 0:
+            return n
+    rc, out = run_git(["branch", "--show-current"])
+    cur = out.strip() if rc == 0 else ""
+    return cur if cur and not cur.startswith("dante/") else (names[0] if names else "main")
+
+
+def detect(root, run_git):
     rc, out = run_git(["remote", "get-url", "origin"])
     m = GITHUB_URL.match(out.strip()) if rc == 0 else None
+    default = _default_branch(run_git, has_origin=rc == 0)
     rc, _ = run_git(["rev-parse", "--verify", "-q", "HEAD"])
     empty = rc != 0
     ref = f"origin/{default}" if run_git(["rev-parse", "--verify", "-q", f"origin/{default}"])[0] == 0 else default
@@ -253,6 +283,12 @@ def dante_repo():
     return m.group(1)
 
 
+def run_uses():
+    """The actions dante-run.yml calls, as pinned there (`owner/name@ref`); local `./` actions excluded."""
+    text = (PLUGIN_ROOT / ".github/workflows/dante-run.yml").read_text()
+    return sorted(set(re.findall(r"(?m)^\s*(?:-\s*)?uses:\s*([A-Za-z0-9_.-]+/[^@\s]+@[^\s#]+)", text)))
+
+
 def resolve_pin(run_gh, repo, version, sha):
     """{"sha", "label"}: the release tag v<version>, or a given commit labelled pre-v<version> (before a release)."""
     if not VERSION_RE.match(version or ""):
@@ -301,8 +337,10 @@ def run_checks(run_gh, repo, branch, workflow_texts):
         if pats is None:
             add("cannot-read:selected-actions", f"could not read the allowed-actions list (HTTP {st})")
         else:
-            need = ["anthropics/claude-code-action@v1", f"{dante_repo()}/.github/workflows/dante-run.yml@x"]
-            miss = [n.split("@")[0] for n in need if not any(fnmatch.fnmatchcase(n, p) for p in pats)]
+            owned = bool((sel or {}).get("github_owned_allowed"))
+            need = [u for u in run_uses() if not (owned and u.startswith("actions/"))]
+            need.append(f"{dante_repo()}/.github/workflows/dante-run.yml@{'0' * 40}")
+            miss = sorted({n.split("@")[0] for n in need if not any(fnmatch.fnmatchcase(n, p) for p in pats)})
             if miss:
                 add("actions-not-allowed", "the allowed-actions list blocks " + " and ".join(miss)
                     + ": add a pattern for each, or dante's run fails at its first step")
@@ -374,24 +412,23 @@ def _read(p):
 def write(root, sha, label, artifacts_dir, prompt_paths):
     """Write the four install files into `root`; report which changed. Same inputs twice → nothing changes."""
     root = Path(root)
+    setup_created = not (root / SETUP).is_file()
+    renovate = any((root / p).is_file() for p in RENOVATE)
+    dep, outcome = merge_dependabot(_read(root / DEPENDABOT), DEPENDABOT_TEMPLATE.read_text(), renovate)
+    texts = [  # all computed before anything is written: an error leaves the tree as it was
+        (CALLER, render_caller(CALLER_TEMPLATE.read_text(), sha, label, _read(root / CALLER))),
+        (SETUP, SETUP_TEMPLATE.read_text() if setup_created else None),
+        (DEPENDABOT, dep),
+        (CLAUDE_MD, merge_claude_md(_read(root / CLAUDE_MD), BLOCK_TEMPLATE.read_text(),
+                                    artifacts_dir or "docs/dante", prompt_paths or "")),
+    ]
     changed = []
-
-    def put(rel, text):
+    for rel, text in texts:
         p = root / rel
         if text is not None and _read(p) != text:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
             changed.append(rel)
-
-    put(CALLER, render_caller(CALLER_TEMPLATE.read_text(), sha, label, _read(root / CALLER)))
-    setup_created = not (root / SETUP).is_file()
-    if setup_created:
-        put(SETUP, SETUP_TEMPLATE.read_text())
-    renovate = any((root / p).is_file() for p in RENOVATE)
-    new, outcome = merge_dependabot(_read(root / DEPENDABOT), DEPENDABOT_TEMPLATE.read_text(), renovate)
-    put(DEPENDABOT, new)
-    put(CLAUDE_MD, merge_claude_md(_read(root / CLAUDE_MD), BLOCK_TEMPLATE.read_text(),
-                                   artifacts_dir or "docs/dante", prompt_paths or ""))
     return {"changed": changed, "dependabot": outcome, "setup_created": setup_created}
 
 

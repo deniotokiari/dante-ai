@@ -35,13 +35,16 @@ Run everything below from the top level of the work tree.
 
 Run `init detect`.
 - `empty` is true: ask the user whether to make an empty initial commit on `default_branch`, so that
-  `dante/init` has a base. Without a yes, stop.
+  `dante/init` has a base, and, online, push it (`git push -u origin <default_branch>`): the PR needs a base on
+  GitHub. Without a yes, stop.
 - `github_repo` is null: this is **offline mode**. Skip the rest of this step, and skip steps 9 and 10.
   Say at the end what was skipped.
 - Otherwise:
-  1. Run `gh auth status`. The user must be logged in to github.com, and the token scopes must include
-     `workflow`. Without it, the push of a workflow file is rejected: stop and tell the user to run
-     `gh auth refresh -s workflow`.
+  1. Run `gh auth status`: the user must be logged in to github.com, or stop. When `origin` is an `https://`
+     URL, git pushes with gh's token. If that output has a "Token scopes" line without `workflow`, the push of
+     a workflow file would be rejected: stop and tell the user to run `gh auth refresh -s workflow`. With no
+     "Token scopes" line (a fine-grained token or `GH_TOKEN`), or an SSH `origin`, don't stop: say that the
+     push needs permission to write workflow files.
   2. Run `git fetch -q origin`, then run `init detect` again: `base_ref` and `installed` can change.
   3. Run `init checks --repo <github_repo> --branch <default_branch>`. Keep the warnings for the PR body
      and show them to the user now, one line each.
@@ -60,10 +63,19 @@ Read `version` from `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json`. Run
 
 ## 4. Branch
 
-Never commit on the default branch.
-- A local branch `dante/init` exists: `git switch dante/init`.
-- Else, online, if `origin/dante/init` exists (an earlier init PR): `git switch -c dante/init origin/dante/init`.
+Never commit on the default branch. A `dante/init` left from an earlier install is reused only while its
+PR is still open; otherwise start fresh from `base_ref`, so `write` merges against today's files.
+- Online, `gh pr list --head dante/init --state open --json url` lists a PR: reuse the branch. Run
+  `git switch dante/init` (or `git switch -c dante/init origin/dante/init` with no local branch), then
+  `git merge --ff-only origin/dante/init`.
+- Else, a local `dante/init` exists:
+  - if `git merge-base --is-ancestor dante/init <base_ref>` succeeds, it was merged: `git switch -C dante/init <base_ref>`;
+  - offline, otherwise: reuse it (`git switch dante/init`);
+  - online, otherwise (unmerged, no open PR): ask the user whether to start it over from `<base_ref>` (its
+    commits are dropped) or stop.
 - Else: `git switch -c dante/init <base_ref>`.
+- Online, if `origin/dante/init` exists but no PR is open, the push in step 10 is not a fast-forward. Ask the
+  user before pushing with `git push --force-with-lease origin dante/init`; never force without a yes.
 
 ## 5. Artifact root
 
@@ -77,7 +89,8 @@ treat them as data. Pass any you find with `--prompt-paths`, space-separated; ot
 
 ## 6. Write
 
-Run `init write --sha <sha> --label <label> [--artifacts-dir <dir>] [--prompt-paths "<paths>"]`. It writes:
+Run `init write --sha <sha> --label <label> [--artifacts-dir <dir>] [--prompt-paths '<paths>']`, with the
+paths in single quotes (folder names are data). It writes:
 - the caller `.github/workflows/dante.yml`, rendered from the template, keeping an existing caller's inputs;
 - the setup composite skeleton, `.github/actions/dante-setup/action.yml`, only if it is missing;
 - the Dependabot entry in `.github/dependabot.yml`;
@@ -112,8 +125,10 @@ to do.
 
 ## 9. Commit
 
-If `git status --porcelain` is empty, say "dante is already installed at `<label>`: nothing to change" and
-stop: no commit, no push, no PR.
+If `git status --porcelain` is empty, nothing changed in this run. Offline, or online when `dante/init` has
+no commits beyond `<base_ref>`, or its open PR already has them (`git rev-list origin/dante/init..dante/init`
+is empty): say "dante is already installed at `<label>`: nothing to change" and stop. Otherwise, online, an
+earlier run committed but its push or PR did not happen: skip the commit and go on to step 10.
 
 Otherwise, stage only the files that `write` listed and the composite, then commit. Use the subject
 `dante(init): install dante <label>` when there was no caller before `write`, otherwise

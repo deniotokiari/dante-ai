@@ -50,6 +50,17 @@ class Caller(unittest.TestCase):
         self.assertIn("      STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}\n", out)
         self.assertEqual(out.count("CLAUDE_CODE_OAUTH_TOKEN:"), 1)
 
+    def test_render_keeps_inputs_after_commented_key(self):
+        old = di.render_caller(CALLER, SHA1, "v0.1.0", None).replace(
+            "    with:\n      caller_version: 1\n", "    with:  # inputs\n      caller_version: 1\n      max_turns: 80\n")
+        self.assertIn("      max_turns: 80\n", di.render_caller(CALLER, SHA2, "v0.1.0", old))
+
+    def test_render_refuses_flow_mapping_inputs(self):
+        old = di.render_caller(CALLER, SHA1, "v0.1.0", None).replace(
+            "    with:\n      caller_version: 1\n", "    with: {caller_version: 1, max_turns: 80}\n")
+        with self.assertRaisesRegex(ValueError, "with"):
+            di.render_caller(CALLER, SHA2, "v0.1.0", old)
+
     def test_render_same_twice(self):
         once = di.render_caller(CALLER, SHA1, "v0.1.0", None)
         self.assertEqual(di.render_caller(CALLER, SHA1, "v0.1.0", once), once)
@@ -74,6 +85,12 @@ class Dependabot(unittest.TestCase):
     def test_dependabot_existing_actions_entry(self):
         text = 'version: 2\nupdates:\n  - package-ecosystem: "github-actions"\n    directory: "/"\n'
         self.assertEqual(di.merge_dependabot(text, DEPENDABOT, False), (None, "existing-github-actions"))
+
+    def test_dependabot_inline_comments(self):
+        text = 'version: 2\nupdates:\n  - package-ecosystem: "github-actions" # ci\n    directory: /\n'
+        self.assertEqual(di.merge_dependabot(text, DEPENDABOT, False), (None, "existing-github-actions"))
+        text = "version: 2\nupdates:\n  - package-ecosystem: pip\n    allow:\n      - dependency-name: deniotokiari/dante-ai  # x\n"
+        self.assertEqual(di.merge_dependabot(text, DEPENDABOT, False), (None, "present"))
 
     def test_dependabot_renovate(self):
         self.assertEqual(di.merge_dependabot(None, DEPENDABOT, True), (None, "renovate"))
@@ -128,6 +145,29 @@ class ClaudeMd(unittest.TestCase):
         self.assertTrue(out.startswith(before + "<!-- dante:begin -->"))
         self.assertTrue(out.endswith("<!-- dante:end -->" + after))
 
+    def test_claude_md_empty_block_replaced(self):
+        out = di.merge_claude_md("# P\n\n<!-- dante:begin -->\n<!-- dante:end -->\n", BLOCK, "docs/dante", "")
+        self.assertEqual(out.count("<!-- dante:begin -->"), 1)
+        self.assertIn("artifacts_dir: docs/dante\n", out)
+
+    def test_claude_md_broken_markers_refused(self):
+        for bad in ("# P\n<!-- dante:begin -->\nmine\n", "<!-- dante:end -->\nx\n<!-- dante:begin -->\n",
+                    BLOCK + BLOCK, "x\n<!-- dante:end -->\n"):
+            with self.assertRaisesRegex(ValueError, "markers"):
+                di.merge_claude_md(bad, BLOCK, "docs/dante", "")
+
+    def test_claude_md_crlf_block_upgrade(self):
+        old = di.merge_claude_md(None, BLOCK, ".dante", "p/").replace("\n", "\r\n")
+        out = di.merge_claude_md(old, BLOCK, "docs/dante", "")
+        self.assertIn("artifacts_dir: .dante", out)
+        self.assertIn("prompt_paths: p/", out)
+
+    def test_claude_md_rejects_bad_prompt_paths(self):
+        for bad in ("a\nartifacts_dir: ../x", "p\\x", "$(id)", "../up", "/abs"):
+            with self.assertRaises(ValueError, msg=bad):
+                di.merge_claude_md(None, BLOCK, "docs/dante", bad)
+        self.assertIn("prompt_paths: prompts/ AGENTS.md\n", di.merge_claude_md(None, BLOCK, "docs/dante", "prompts/ AGENTS.md"))
+
     def test_claude_md_rejects_bad_dir(self):
         for bad in ("/abs", "../up", "a b", "docs/../x", ""):
             with self.assertRaises(ValueError):
@@ -152,6 +192,19 @@ class Detect(unittest.TestCase):
     def test_detect_default_branch_falls_back_to_current(self):
         d = di.detect(self.root, fake_git({"branch": (0, "trunk\n")}))
         self.assertEqual(d["default_branch"], "trunk")
+
+    def test_detect_default_from_remote_head(self):
+        d = di.detect(self.root, fake_git({"remote": (0, "https://github.com/o/n\n"), "branch": (0, "feat\n"),
+                                           "ls-remote": (0, "ref: refs/heads/trunk\tHEAD\nabc\tHEAD\n")}))
+        self.assertEqual(d["default_branch"], "trunk")
+
+    def test_detect_prefers_main_over_current(self):
+        d = di.detect(self.root, fake_git({"branch": (0, "feat\n"), "rev-parse": (0, "abc\n")}))
+        self.assertEqual(d["default_branch"], "main")
+
+    def test_detect_never_a_dante_branch(self):
+        d = di.detect(self.root, fake_git({"branch": (0, "dante/init\n")}))
+        self.assertEqual(d["default_branch"], "main")
 
     def test_detect_offline(self):
         d = di.detect(self.root, fake_git({"branch": (0, "main\n")}))
@@ -202,6 +255,14 @@ class Write(unittest.TestCase):
         self.assertFalse(again["setup_created"])
         self.assertEqual(again["dependabot"], "present")
         self.assertEqual(di.write(root, SHA2, "pre-v0.1.0", None, None)["changed"], [".github/workflows/dante.yml"])
+
+    def test_write_writes_nothing_on_error(self):
+        root = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+        (root / "CLAUDE.md").write_text("<!-- dante:begin -->\nmine\n")
+        with self.assertRaises(ValueError):
+            di.write(root, SHA1, "pre-v0.1.0", None, None)
+        self.assertFalse((root / ".github").exists())
 
     def test_write_cli_prints_json(self):
         root = Path(tempfile.mkdtemp())
@@ -291,13 +352,26 @@ class Checks(unittest.TestCase):
     def test_checks_selected_actions_blocks_dante(self):
         sel = {f"repos/{R}/actions/permissions": (200, {"enabled": True, "allowed_actions": "selected"})}
         ok = clean(**sel, **{f"repos/{R}/actions/permissions/selected-actions":
-                             (200, {"patterns_allowed": ["anthropics/*", "deniotokiari/dante-ai/*"]})})
+                             (200, {"github_owned_allowed": True,
+                                    "patterns_allowed": ["anthropics/*", "deniotokiari/dante-ai/*"]})})
         self.assertEqual(ids(ok), [])
         bad = clean(**sel, **{f"repos/{R}/actions/permissions/selected-actions":
                               (200, {"patterns_allowed": ["anthropics/claude-code-action@*"]})})
         w = di.run_checks(bad, R, B, [])
         self.assertEqual([x["id"] for x in w], ["actions-not-allowed"])
         self.assertIn("deniotokiari/dante-ai", w[0]["text"])
+
+    def test_checks_selected_actions_tests_pinned_refs(self):
+        sel = {f"repos/{R}/actions/permissions": (200, {"enabled": True, "allowed_actions": "selected"})}
+        tag_only = clean(**sel, **{f"repos/{R}/actions/permissions/selected-actions": (200, {
+            "github_owned_allowed": True, "patterns_allowed": ["anthropics/claude-code-action@v1", "deniotokiari/dante-ai/*"]})})
+        w = di.run_checks(tag_only, R, B, [])
+        self.assertEqual([x["id"] for x in w], ["actions-not-allowed"])
+        self.assertIn("anthropics/claude-code-action", w[0]["text"])
+        no_owned = clean(**sel, **{f"repos/{R}/actions/permissions/selected-actions": (200, {
+            "github_owned_allowed": False, "patterns_allowed": ["anthropics/*", "deniotokiari/dante-ai/*"]})})
+        w = di.run_checks(no_owned, R, B, [])
+        self.assertIn("actions/checkout", w[0]["text"])
 
     def test_checks_no_approving_review(self):
         self.assertIn("no-approving-review", ids(clean(**{f"repos/{R}/branches/{B}/protection": (404, None)})))
