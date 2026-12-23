@@ -17,6 +17,9 @@ MARKET = ".claude-plugin/marketplace.json"
 MCP_ALLOWED = {"uiux"}
 TEMPLATE = "templates/workflows/dante.yml"
 RUN_WORKFLOW = ".github/workflows/dante-run.yml"
+SETUP_TEMPLATE = "templates/actions/dante-setup/action.yml"
+DEPENDABOT_TEMPLATE = "templates/dependabot.yml"
+BLOCK_TEMPLATE = "templates/claude-md-block.md"
 USES_RE = re.compile(r"^\s*uses:\s*\S+/\.github/workflows/dante-run\.yml@__DANTE_SHA__\s+#\s*__DANTE_VERSION__\s*$", re.M)
 
 
@@ -120,6 +123,7 @@ def check(root, tag):
 
     check_cases(root, out)
     check_template(root, out)
+    check_install_templates(root, out)
 
     if tag and isinstance(plugin, dict):
         if "v" + str(plugin.get("version", "")) != tag:
@@ -147,6 +151,37 @@ def check_template(root, out):
     if not m or not r or m.group(1) != r.group(1):
         out.append(("BAD_TEMPLATE", TEMPLATE, f"caller_version {m.group(1) if m else '?'} != CALLER_VERSION "
                                               f"{r.group(1) if r else '?'} in {RUN_WORKFLOW}"))
+
+
+def check_install_templates(root, out):
+    """The files /dante:init writes (design 5.8). Once any of them exists, all three must, each well-formed."""
+    paths = (SETUP_TEMPLATE, DEPENDABOT_TEMPLATE, BLOCK_TEMPLATE)
+    if not any((root / p).is_file() for p in paths):
+        return
+    text = {}
+    for p in paths:
+        if (root / p).is_file():
+            text[p] = (root / p).read_text(errors="replace")
+        else:
+            out.append(("BAD_INSTALL_TEMPLATE", p, "missing (all install templates go together)"))
+    t = text.get(SETUP_TEMPLATE)
+    if t is not None and not re.search(r"^\s+using:\s*['\"]?composite['\"]?\s*$", t, re.M):
+        out.append(("BAD_INSTALL_TEMPLATE", SETUP_TEMPLATE, "needs 'runs: using: composite'"))
+    t = text.get(DEPENDABOT_TEMPLATE)
+    if t is not None:
+        caller = root / TEMPLATE
+        m = re.search(r"^\s*uses:\s*([^/\s]+/[^/\s]+)/\.github/", caller.read_text(errors="replace"), re.M) \
+            if caller.is_file() else None
+        want = m.group(1) if m else None
+        if not want or not re.search(r"^\s*-\s*dependency-name:\s*" + re.escape(want) + r"\s*$", t, re.M):
+            out.append(("BAD_INSTALL_TEMPLATE", DEPENDABOT_TEMPLATE,
+                        f"the allow entry must name the caller template's repo ({want or '?'})"))
+    t = text.get(BLOCK_TEMPLATE)
+    if t is not None:
+        if t.count("<!-- dante:begin -->") != 1 or t.count("<!-- dante:end -->") != 1:
+            out.append(("BAD_INSTALL_TEMPLATE", BLOCK_TEMPLATE, "needs exactly one begin and one end marker"))
+        elif not re.search(r"^artifacts_dir: \{artifacts_dir\}$", t, re.M):
+            out.append(("BAD_INSTALL_TEMPLATE", BLOCK_TEMPLATE, "needs the line 'artifacts_dir: {artifacts_dir}'"))
 
 
 FENCE = re.compile(r"^```(\w+)[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
