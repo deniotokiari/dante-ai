@@ -71,8 +71,11 @@ PR is still open; otherwise start fresh from `base_ref`, so `write` merges again
 - Else, a local `dante/init` exists:
   - if `git merge-base --is-ancestor dante/init <base_ref>` succeeds, it was merged: `git switch -C dante/init <base_ref>`;
   - offline, otherwise: reuse it (`git switch dante/init`);
-  - online, otherwise (unmerged, no open PR): ask the user whether to start it over from `<base_ref>` (its
-    commits are dropped) or stop.
+  - online, if `origin/dante/init` doesn't exist, or `git merge-base --is-ancestor origin/dante/init dante/init`
+    succeeds (the local branch is only ahead): reuse it. It is the leftover of a run whose push or PR didn't
+    happen, and step 9 finishes it;
+  - online, otherwise (it has diverged from `origin/dante/init`): ask the user whether to start it over from
+    `<base_ref>` (its commits are dropped) or stop.
 - Else: `git switch -c dante/init <base_ref>`.
 - Online, if `origin/dante/init` exists but no PR is open, the push in step 10 is not a fast-forward. Ask the
   user before pushing with `git push --force-with-lease origin dante/init`; never force without a yes.
