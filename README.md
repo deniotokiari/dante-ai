@@ -29,10 +29,11 @@ In the target repo (clean work tree, at least one commit):
 All state lives in `docs/dante/<id>/` on the run's branch (`status.md`, `plan.md`, `qa-report.md`, …), so a
 run resumes in any new session. dante never pushes to your default branch and never merges.
 
-## Use it in GitHub Actions (pre-release, step 3(b))
+## Use it in GitHub Actions (pre-release, step 3(c))
 
 Not ready for real repositories yet: in Actions dante plans, asks and revises the plan, and `/dante approve`
-builds and opens a draft PR that it marks ready after QA and review. It doesn't yet act on PR review comments.
+builds and opens a draft PR that it marks ready after QA and review, with its own COMMENT review (it never
+approves). A review or PR comment that asks for a change gets a fix push and a reply; "thanks" gets a reply.
 To try it in a test repository you own:
 
 1. Install the Claude GitHub App on the repository.

@@ -6,7 +6,7 @@ updated: 2026-12-23
 
 # dante-ai — Design
 
-Status: active, rev 11 · Date: 2026-12-23 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 12 · Date: 2026-12-23 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -355,7 +355,7 @@ source and tests.
 
 | Skill | Purpose |
 |---|---|
-| `dev-implement` | Execute `tasks.md` (or `plan.md` tasks) in order: test first where the project has tests; commit and push after each task with its tick. Includes a short "when something fails" section (reproduce → hypothesis → fix → verify; stop after 3 failed hypotheses and return `escalate`). No test framework → note "no tests available" unless an SA task adds one. |
+| `dev-implement` | Execute `tasks.md` (or `plan.md` tasks) in order: test first where the project has tests; commit after each task with its tick (roles never push: the orchestrator pushes when a role returns; live check c1). Includes a short "when something fails" section (reproduce → hypothesis → fix → verify; stop after 3 failed hypotheses and return `escalate`). No test framework → note "no tests available" unless an SA task adds one. |
 | `dev-review-fixes` | Address a findings list — `QA-n` from `qa-report.md`, `R-n` from `review.md` (before the PR is ready) or PR review threads (in review). Per item: fix / reply with a reason / escalate. Follow-up commits only; per-thread replies (with commit SHA) go in the return block for the orchestrator to post. |
 
 Rules: small local deviations are allowed and logged in `status.md` and the PR body. Anything that changes
@@ -705,8 +705,17 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   The `run` job fetches the plugin **before** the checkout and the target's setup composite, so no target code
   runs before dante's, and the failure step can always post. The checkout keeps no credentials
   (`persist-credentials: false`, `SP-37`). The action step sets `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`
-  (role subagents must finish inside the session's turn) and the `settings` input turns off Claude Code's own
-  commit attribution (it would split the `Dante-Run:` trailer from the final trailer block).
+  (role subagents must finish inside the session's turn). The `settings` input turns off Claude Code's own
+  commit attribution (it would split the `Dante-Run:` trailer from the final trailer block) and allow-lists
+  dante's own scripts by absolute path (`gh_ops.py`, `redact.py`), so auto mode never refuses a GitHub write or
+  a push mid-run; in Actions every push goes through `gh_ops.py push`, which pushes only `dante/<id>` from
+  `dante/<id>`. The allow-listed scripts can't reach beyond the run: with `DANTE_ID` set, `gh_ops.py`
+  refuses any `--repo` but `$GITHUB_REPOSITORY`, any `--issue` but `$DANTE_ID`, and any `--pr` whose head is
+  not `dante/$DANTE_ID` in this repository; the plugin folder is made read-only after the fetch. Only the
+  unquoted absolute path matches the allow rule (a quoted path is refused). `restrict_untrusted_prs: "false"`: dante's PRs are authored by the Claude App, whose write
+  access the action can't confirm, so the default denies `python3`, `node`, `make`, … on every PR event;
+  `resolve` already requires a same-repo `dante/*` head and a writer sender, and fork PRs stay refused
+  (`allow_fork_prs` off). A refused tool call stops the run with options, posted (never silently).
 - **Cleanup job** (`needs: resolve`, only when `cleanup`): runs in the `dante-<id>` concurrency group, so it
   never races a run that is still writing labels.
 - **Event commands:** the events step classifies each event: `approve` (a writer's bare `/dante approve`,
@@ -719,8 +728,25 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   post with the workflow `GITHUB_TOKEN`, as `github-actions[bot]`.
 - **Build in Actions** (step 3(b)): an `approve` starts Build; the draft PR opens after the first DEV push of
   changes outside `<dir>` (`pr-open`, `status.md` `pr:`), its body is refreshed at every stop and at Done, and
-  Done marks it ready, sets `dante:in-review` and posts a ready comment. Until step 3(c) there is no COMMENT
-  review on the PR, and a writer comment at `in-review` gets a status reply only.
+  Done marks it ready, sets `dante:in-review` and posts a ready comment.
+- **COMMENT review and human review rounds** (step 3(c); spikes `SP-11`, `SP-16`, `SP-20`, `SP-38`):
+  - Done posts the review with `gh_ops.py review-post`: event `COMMENT` only; body = verdicts, rounds and
+    non-blocking `R-n`; inline comments for open blocking `R-n`; anchored on the PR head after Done's push;
+    one per head (marker `<!-- dante:review:<id>:<sha> -->`); inline lines GitHub refuses (HTTP 422) move
+    into the body. Each inline comment carries the same marker. Before it, `resolve-threads` resolves open
+    threads that dante started for this issue: first comment by GraphQL login `claude`, type `Bot`, **and**
+    holding this issue's review marker (other workflows post as the same Claude App), except the current
+    head's; a human's thread stays, even with a dante reply.
+  - At `in-review`, in order: an unfinished Done (draft PR, or no dante review for the head) is finished
+    first; every writer event is classified **change** or **reply-only** (the orchestrator's call);
+    reply-only events get an in-thread reply or a `status` comment; the cursor moves to the last event (a
+    reply-only run commits and pushes only that); the change events form one human review round:
+    `qa_round`/`review_round` reset, stage `building`, DEV (`dev-review-fixes`), then each handled review
+    comment gets one reply in its thread (on `in_reply_to`, the root) right after DEV's push, then QA →
+    REVIEWER → Done; the other change events' outcomes go to Deviations and the ready comment. Human review
+    rounds have no cap.
+  - A thread reply arrives as a `COMMENTED` review with an empty body and fires `pull_request_review`
+    (`SP-16`); dante's own replies are skipped by the job `if:` (sender is a bot).
 - **PR state at the first step** (`gh_ops.py pr-state`, PRs from the repository's own `dante/<id>` only):
   merged → one "done: merged in #<pr>" comment, labels cleared, end; closed unmerged → end without writing
   (`dante/<id>-r<n>` comes later). `pr-open` refuses to open a second PR once one was closed or merged.
@@ -1039,7 +1065,9 @@ Hidden marker `<!-- dante:<kind>:<id> -->` as the last line of dante's own comme
 `plan|questions|status|stopped|cleanup`. It counts only on a comment by a `SELF_LOGINS` login
 (`claude[bot]`, `github-actions[bot]`; one definition, in `scripts/dante_events.py`, with `PLAN_LOGINS` =
 `claude[bot]` for the plan comment). Cursor format: 5.5. Events file: `{cursor, plan_updated_at, events: [{kind,
-id, created_at, author, body, writer, command}]}`.
+id, created_at, author, body, writer, command}]}`; a `review` event also has `state`, a `review_comment` event
+`path`, `line`, `review_id` and `in_reply_to` (the thread's root comment). `gh_ops.py` ops: `post`, `label`,
+`ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
 
@@ -1166,16 +1194,16 @@ scratch run.
 | SP-8 | Plugin subagents load skills through `skills:` frontmatter, and how they name namespaced plugin skills | 5.1 | not decided: choose at the spike | 0 | yes (2026-12-20, `claude` 2.1.353): `skills: <name>` and `skills: <plugin>:<name>` both preload the skill into the subagent's starting context with its base directory; dante uses the bare name |
 | SP-9 | The exact `permissions:` each job needs (incl. `actions: write`) | 5.6 Permissions | — (measured) | 0 | `run` needs `contents: write`, `issues: write`, `pull-requests: write`, `id-token: write` (without `id-token` the action can't get its app token: run 51097028972); `resolve`: `contents: read`, `issues: write`, `pull-requests: read` |
 | SP-10 | The App token outlives a >60-min run (installation tokens last 1 h) | 5.6 `run` | split the run at the draft PR | 0 | no (2026-12-22, run 51173614606): after 63 min in-session `gh` calls fail with HTTP 401 (`git push` still worked). `timeout_minutes` defaults to 55; a stopped run resumes from `status.md` on the next comment. Automatic continuation (split at the draft PR) is later |
-| SP-11 | The PR's author can post a COMMENT review on its own PR | 5.4 PR review | not decided: choose at the spike | 0 | |
+| SP-11 | The PR's author can post a COMMENT review on its own PR | 5.4 PR review | not decided: choose at the spike | 0 | yes (2026-12-23, sandbox run 51200830832): on a PR opened by `app/claude`, the in-session token posted a `COMMENTED` review by `claude[bot]` with `commit_id` and one inline comment at a changed line |
 | SP-12 | `claude-code-action` loads the plugin from the checkout and runs `/dante:run` from `prompt:` | 5.6 `run` | none: re-plan | 0 | yes (2026-12-22, run 51097037337): `prompt: /dante:run #<n>`, `claude_args: --plugin-dir $RUNNER_TEMP/dante-plugin --max-turns <n>`; the orchestrator planned, committed and pushed `dante/<n>` |
 | SP-13 | `needs.resolve.outputs` works in job-level `concurrency` | 5.6 Concurrency | none in design: re-plan the grouping | 0 | yes (2026-12-22, runs 51096995191/51097018289): two runs of one id serialize |
 | SP-14 | Settings, `.mcp.json` or `CLAUDE.md` reload after a mid-run `git checkout` | 5.6 Config from the branch | if they do: load settings only from plugin and user scope | 0 | no reload (2026-12-22, run 51097045697): after a mid-run checkout the branch's `CLAUDE.md` was not in context |
 | SP-15 | Dependabot bumps a SHA-pinned reusable-workflow `uses:` and its `# vX.Y.Z` comment, and the `allow:` name for it | 5.11 Upgrades | none in design: re-plan upgrades | 0 (confirmed in 5) | |
-| SP-16 | A reply in an existing review thread fires `pull_request_review` | 5.6 Triggers | add `pull_request_review_comment: [created]` | 0 | |
+| SP-16 | A reply in an existing review thread fires `pull_request_review` | 5.6 Triggers | add `pull_request_review_comment: [created]` | 0 | yes (2026-12-23, run 51201077269): a reply creates a `COMMENTED` review with an empty body and fires `pull_request_review`; no trigger change |
 | SP-17 | App-token pushes satisfy "require signed commits" | 5.8 init warnings | init warns (it already does) | 0 | |
 | SP-18 | `claude plugin eval` runs multi-invocation cases (resume, scripted replies) with mechanical checks | 5.9 Runner | `evals/run.sh` | 0 || no (2026-12-21, `claude` 2.1.353): one prompt per case; `context.history_file` resumes a recorded transcript, not state across fresh sessions → `evals/run.sh` |
 | SP-19 | The action reports usage (turns, cost) for `runs[]`, and where its execution log is | 5.5 `runs[]`, 5.6 `run` | tokens only / no cost line | 0 | yes (2026-12-22): the `execution_file` output's `result` item has `num_turns`, `duration_ms`, `total_cost_usd`; uploaded as an artifact |
-| SP-20 | The App token can resolve review threads (GraphQL `resolveReviewThread`) | 5.4, 5.2 gh-collab | threads stay open for the human | 0 | |
+| SP-20 | The App token can resolve review threads (GraphQL `resolveReviewThread`) | 5.4, 5.2 gh-collab | threads stay open for the human | 0 | yes (2026-12-23, run 51201186120): `resolveReviewThread` works in-session; in GraphQL dante's comments have author login `claude`, `__typename: Bot` (no `[bot]` suffix) |
 | SP-21 | Turns, minutes and cost of one real `feature` run | §6 defaults | — (measured) | 0 | yes (2026-12-22, runs 51097037337, 51192288964): plan-only `quick-fix` 13 turns, 53 s, $0.17; full `feature` build 21 main-session turns, 2.3 min, $0.42; defaults `max_turns: 150`, `timeout_minutes: 55` (§6) |
 | SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | |
 | SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
@@ -1193,6 +1221,7 @@ scratch run.
 | SP-35 | An image pasted in a local chat can be written to a file in `attachments/` | 5.7 local intake screenshots | ask for file paths and copy those files | 1 | pending (needs an interactive paste); fallback in use |
 | SP-36 | `claude -p --plugin-dir <dir> "/<plugin>:<cmd> …"` runs a plugin command that dispatches a plugin subagent | step 1 verification, 5.9 runner | none: re-plan verification | 1 | yes (2026-12-20) |
 | SP-37 | The session can push and use `gh` with checkout `persist-credentials: false` | 5.6 `run` | keep the persisted job token | 3 | yes (2026-12-22, run 51173673542): the action configures its own git auth |
+| SP-38 | A push by the in-session App token starts the target's `push` and `pull_request` workflows | 5.4 fix push, 7.1 step 3(c) | none in design: re-plan the fix loop | 3 | yes (2026-12-23, run 51200830832): the sandbox `ci.yml` ran on the App's push (`push` and `pull_request` events) |
 
 ## 8. Known gaps
 
@@ -1223,6 +1252,9 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F1 | a merged PR whose `Closes #n` closes the issue leaves the stage label (`dante:in-review`) on the closed issue: nothing runs on a closed issue | step 5 (`pull_request: closed` job) |
 | F2 | a build past ~50 min stops at `timeout_minutes` (App token life, `SP-10`) and needs a human comment to continue | after dogfooding (split at the draft PR) |
 | F3 | live check a2 (a non-writer comment) has never run: no second account; covered by unit tests only | when a second account exists |
+| F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |
+| F5 | change vs reply-only at `in-review` is the model's judgement; a remark misread as a change costs one fix round, a change misread as a remark gets a reply only | evals for Actions mode (D1) |
+| F6 | on a PR event the action skips itself when the caller workflow in the PR's merge commit differs from the default branch's (seen right after a caller re-pin); the job stays green and nothing is posted | a check step after the action: no execution log → post "run skipped; comment to retry" |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |
 | A14–A16 | release tag before main CI is green; images in replies; QA `Head:` vs QA's own test commits | build |
 | B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; `dante` label created by init; monorepos; comment language | after dogfooding, as targets report them |

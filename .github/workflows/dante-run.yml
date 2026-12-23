@@ -122,6 +122,8 @@ jobs:
           git init -q "$d"
           git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
           git -C "$d" checkout -q FETCH_HEAD
+          # Read-only: gh_ops.py and redact.py are allow-listed by path, so the session can't rewrite them.
+          chmod -R a-w "$d"
 
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -161,9 +163,18 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: "/dante:run #${{ needs.resolve.outputs.id }}"
           claude_args: --plugin-dir ${{ runner.temp }}/dante-plugin --max-turns ${{ inputs.max_turns }}
+          # dante's PRs are authored by the Claude App, whose write access the action can't confirm, so its default
+          # denies python3, node, make, … on every PR event (live check c2). `resolve` already requires a same-repo
+          # `dante/*` head and a writer sender; forks stay refused (allow_fork_prs is off by default).
+          restrict_untrusted_prs: "false"
           # No Claude Code attribution paragraph: it would split dante's `Dante-Run:` trailer from the final
-          # trailer block (live check b2).
-          settings: '{"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false}'
+          # trailer block (live check b2). dante's own scripts are allow-listed by absolute path, so auto mode
+          # never refuses a GitHub write or a push mid-run (live checks c1, c2); gh_ops.py pushes only dante/<id>.
+          settings: >-
+            {"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false,
+            "permissions": {"allow": [
+            "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/gh-collab/scripts/gh_ops.py:*)",
+            "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/gh-collab/scripts/redact.py:*)"]}}
 
       # The action revokes its own token when its step ends (spike SP-4), so this step posts with
       # GITHUB_TOKEN, as github-actions[bot].

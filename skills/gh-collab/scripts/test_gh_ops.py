@@ -30,6 +30,8 @@ class FakeGh:
         self.calls.append((method, path, json.loads(stdin) if stdin else None, list(args)))
         for (m, prefix), answer in self.routes.items():
             if m == method and path.startswith(prefix):
+                if isinstance(answer, Seq):
+                    answer = answer.next()
                 if isinstance(answer, Exception):
                     raise answer
                 return json.dumps(answer)
@@ -37,6 +39,16 @@ class FakeGh:
 
     def writes(self):
         return [(m, p, b) for m, p, b, _ in self.calls if m != "GET"]
+
+
+class Seq:
+    """Answers in turn; the last one repeats."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def next(self):
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 
 def comment(id, login, body):
@@ -302,6 +314,256 @@ class Cli(unittest.TestCase):
     def test_self_logins_shared(self):
         import dante_events
         self.assertIs(g.SELF_LOGINS, dante_events.SELF_LOGINS)
+
+
+
+HEAD = "a" * 40
+MARK = f"<!-- dante:review:5:{HEAD} -->"
+
+
+def thread(tid, login, typename="Bot", resolved=False, body=None):
+    if body is None:
+        body = f"R-1 fix\n\n<!-- dante:review:5:{'b' * 40} -->"
+    return {"id": tid, "isResolved": resolved,
+            "comments": {"nodes": [{"author": {"login": login, "__typename": typename}, "body": body}]}}
+
+
+def threads_answer(*nodes):
+    return {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": list(nodes)}}}}}
+
+
+class Reviews(unittest.TestCase):
+    REV = f"repos/{R}/pulls/9/reviews"
+
+    def test_review_post_comment_only(self):
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 77}})
+        res = g.review_post(gh, R, 9, 5, HEAD, "Summary", [{"path": "todo.py", "line": 12, "body": "R-1"}])
+        (m, p, body), = gh.writes()
+        self.assertEqual(body["event"], "COMMENT")
+        self.assertEqual(body["commit_id"], HEAD)
+        self.assertTrue(body["body"].endswith(MARK))
+        self.assertEqual(body["comments"], [{"path": "todo.py", "line": 12, "side": "RIGHT", "body": f"R-1\n\n{MARK}"}])
+        self.assertEqual(res, {"id": 77, "posted": True, "inline": 1})
+
+    def test_review_post_exists_noop(self):
+        gh = FakeGh({("GET", self.REV): [{"id": 3, "user": {"login": "claude[bot]"}, "body": "x\n\n" + MARK}]})
+        self.assertEqual(g.review_post(gh, R, 9, 5, HEAD, "S", []), {"id": 3, "posted": False, "inline": 0})
+        self.assertEqual(gh.writes(), [])
+
+    def test_review_post_marker_by_human_ignored(self):
+        gh = FakeGh({("GET", self.REV): [{"id": 3, "user": {"login": "mallory"}, "body": MARK}],
+                     ("POST", self.REV): {"id": 4}})
+        self.assertTrue(g.review_post(gh, R, 9, 5, HEAD, "S", [])["posted"])
+
+    def test_review_post_422_moves_inline_to_body(self):
+        gh = FakeGh({("GET", self.REV): [],
+                     ("POST", self.REV): Seq(RuntimeError("gh api: HTTP 422: line must be part of the diff"), {"id": 8})})
+        res = g.review_post(gh, R, 9, 5, HEAD, "Summary", [{"path": "todo.py", "line": 12, "body": "R-1 fix it"}])
+        first, second = gh.writes()
+        self.assertIn("comments", first[2])
+        self.assertNotIn("comments", second[2])
+        self.assertIn("`todo.py:12`: R-1 fix it", second[2]["body"])
+        self.assertTrue(second[2]["body"].endswith(MARK))
+        self.assertEqual(res, {"id": 8, "posted": True, "inline": 0})
+
+    def test_review_post_other_error_raises(self):
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): RuntimeError("gh api: HTTP 500")})
+        with self.assertRaises(RuntimeError):
+            g.review_post(gh, R, 9, 5, HEAD, "S", [{"path": "a", "line": 1, "body": "b"}])
+        self.assertEqual(len(gh.writes()), 1)
+
+    def run_cli(self, argv, gh):
+        old = os.environ.get("GITHUB_ACTIONS")
+        os.environ["GITHUB_ACTIONS"] = "true"
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = g.main(argv, run_gh=gh)
+        finally:
+            if old is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = old
+        return code, out.getvalue()
+
+    def test_review_comments_file_validated(self):
+        bad = [[{"line": 1, "body": "b"}], [{"path": "a", "line": "1", "body": "b"}],
+               [{"path": "a", "line": 1, "body": " "}], {"path": "a"}]
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "b.md"
+            body.write_text("S")
+            for c in bad:
+                cf = Path(d) / "c.json"
+                cf.write_text(json.dumps(c))
+                gh = FakeGh({("GET", self.REV): []})
+                code, _ = self.run_cli(["review-post", "--repo", R, "--pr", "9", "--issue", "5", "--head", HEAD,
+                                        "--body-file", str(body), "--comments-file", str(cf)], gh)
+                self.assertEqual(code, 1, c)
+                self.assertEqual(gh.writes(), [])
+
+    def test_review_post_cli_bad_head(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "b.md"
+            body.write_text("S")
+            gh = FakeGh({("GET", self.REV): []})
+            code, _ = self.run_cli(["review-post", "--repo", R, "--pr", "9", "--issue", "5", "--head", "main",
+                                    "--body-file", str(body)], gh)
+            self.assertEqual(code, 1)
+            self.assertEqual(gh.writes(), [])
+
+    def test_review_post_cli_prints(self):
+        with tempfile.TemporaryDirectory() as d:
+            body = Path(d) / "b.md"
+            body.write_text("S")
+            gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 77}})
+            code, out = self.run_cli(["review-post", "--repo", R, "--pr", "9", "--issue", "5", "--head", HEAD,
+                                      "--body-file", str(body)], gh)
+            self.assertEqual((code, out.split()), (0, ["77", "posted", "0"]))
+
+    def test_reply_posts_to_replies_endpoint(self):
+        gh = FakeGh({("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 90, "html_url": "u"}})
+        self.assertEqual(g.reply(gh, R, 9, 81, "fixed in abc"), {"id": 90, "html_url": "u"})
+        self.assertEqual(gh.writes(), [("POST", f"repos/{R}/pulls/9/comments/81/replies", {"body": "fixed in abc"})])
+
+    def test_resolve_threads_only_dante_started(self):
+        gh = FakeGh({("POST", "graphql"): Seq(
+            threads_answer(thread("T1", "claude"), thread("T2", "bob", "User"), thread("T3", "claude", resolved=True),
+                           thread("T4", "claude", "User")),
+            {"data": {"resolveReviewThread": {"thread": {"isResolved": True}}}})})
+        self.assertEqual(g.resolve_threads(gh, R, 9, 5), 1)
+        muts = [b for m, p, b in gh.writes() if "resolveReviewThread" in b["query"]]
+        self.assertEqual([b["variables"]["id"] for b in muts], ["T1"])
+        q = gh.writes()[0][2]
+        self.assertEqual(q["variables"], {"owner": "o", "name": "t", "number": 9})
+
+    def test_inline_comments_carry_marker(self):
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 77}})
+        g.review_post(gh, R, 9, 5, HEAD, "S", [{"path": "a.py", "line": 3, "body": "R-1"}])
+        self.assertTrue(gh.writes()[0][2]["comments"][0]["body"].endswith(MARK))
+
+    def resolved_ids(self, *nodes, keep=None):
+        gh = FakeGh({("POST", "graphql"): Seq(threads_answer(*nodes),
+                                              {"data": {"resolveReviewThread": {"thread": {"isResolved": True}}}})})
+        g.resolve_threads(gh, R, 9, 5, keep_head=keep)
+        return [b["variables"]["id"] for m, p, b in gh.writes() if "resolveReviewThread" in b["query"]]
+
+    def test_resolve_threads_needs_dante_marker(self):
+        # Another claude-code-action workflow posts as the same App: no dante marker, never resolved.
+        self.assertEqual(self.resolved_ids(thread("T1", "claude", body="@claude review: nit"), thread("T2", "claude")),
+                         ["T2"])
+
+    def test_resolve_threads_other_issue_marker_ignored(self):
+        other = f"x\n\n<!-- dante:review:50:{'b' * 40} -->"
+        self.assertEqual(self.resolved_ids(thread("T1", "claude", body=other)), [])
+
+    def test_resolve_threads_keeps_current_head(self):
+        cur = f"R-2\n\n{MARK}"
+        self.assertEqual(self.resolved_ids(thread("T1", "claude", body=cur), thread("T2", "claude"), keep=HEAD), ["T2"])
+
+    def test_review_texts_never_on_command_line(self):
+        gh = FakeGh({("GET", self.REV): [], ("POST", self.REV): {"id": 1},
+                     ("POST", f"repos/{R}/pulls/9/comments/81/replies"): {"id": 2}})
+        g.review_post(gh, R, 9, 5, HEAD, "SECRET-BODY", [{"path": "a", "line": 1, "body": "SECRET-INLINE"}])
+        g.reply(gh, R, 9, 81, "SECRET-REPLY")
+        for _, _, _, args in gh.calls:
+            self.assertFalse(any("SECRET" in a for a in args), args)
+
+
+
+class FakeGit:
+    def __init__(self, branch, fail=None):
+        self.branch, self.fail, self.calls = branch, fail, []
+
+    def __call__(self, args):
+        self.calls.append(list(args))
+        if args[:2] == ["rev-parse", "--abbrev-ref"]:
+            return self.branch + "\n"
+        if args[:1] == ["push"] and self.fail:
+            raise RuntimeError(self.fail)
+        return ""
+
+
+class Push(unittest.TestCase):
+    def test_push_own_branch(self):
+        git = FakeGit("dante/5")
+        g.push(git, 5)
+        self.assertEqual(git.calls[-1], ["push", "-u", "origin", "refs/heads/dante/5:refs/heads/dante/5"])
+
+    def test_push_refuses_other_branch(self):
+        for branch in ("main", "dante/50", "dante/5-x", "HEAD"):
+            git = FakeGit(branch)
+            with self.assertRaises(ValueError):
+                g.push(git, 5)
+            self.assertFalse(any(c[:1] == ["push"] for c in git.calls), branch)
+
+    def test_push_rejected_raises(self):
+        with self.assertRaises(RuntimeError):
+            g.push(FakeGit("dante/5", fail="git push: rejected (fetch first)"), 5)
+
+    def test_push_cli(self):
+        old = os.environ.get("GITHUB_ACTIONS")
+        os.environ["GITHUB_ACTIONS"] = "true"
+        try:
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(g.main(["push", "--repo", R, "--issue", "5"], run_gh=FakeGh(), run_git=FakeGit("dante/5")), 0)
+                self.assertEqual(g.main(["push", "--repo", R, "--issue", "5"], run_gh=FakeGh(), run_git=FakeGit("main")), 1)
+        finally:
+            if old is None:
+                os.environ.pop("GITHUB_ACTIONS", None)
+            else:
+                os.environ["GITHUB_ACTIONS"] = old
+
+
+
+class Pinning(unittest.TestCase):
+    """In an Actions run (DANTE_ID set), gh_ops only touches this repo, this run's issue and its own PR."""
+
+    def run_cli(self, argv, gh, env):
+        saved = {k: os.environ.get(k) for k in ("GITHUB_ACTIONS", "GITHUB_REPOSITORY", "DANTE_ID")}
+        os.environ.update({"GITHUB_ACTIONS": "true", **env})
+        try:
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return g.main(argv, run_gh=gh, run_git=FakeGit("dante/5"))
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    ENV = {"GITHUB_REPOSITORY": R, "DANTE_ID": "5"}
+
+    def test_other_repo_refused(self):
+        gh = FakeGh()
+        self.assertEqual(self.run_cli(["label", "--repo", "x/y", "--issue", "5", "--stage", "none"], gh, self.ENV), 1)
+        self.assertEqual(gh.writes(), [])
+
+    def test_other_issue_refused(self):
+        for argv in (["label", "--repo", R, "--issue", "6", "--stage", "none"], ["cleanup", "--repo", R, "--issue", "6"],
+                     ["push", "--repo", R, "--issue", "6"]):
+            gh = FakeGh()
+            self.assertEqual(self.run_cli(argv, gh, self.ENV), 1, argv)
+            self.assertEqual(gh.writes(), [])
+
+    def test_other_pr_refused(self):
+        gh = FakeGh({("GET", f"repos/{R}/pulls/8"): {"number": 8, "head": {"ref": "feature", "repo": {"full_name": R}}}})
+        self.assertEqual(self.run_cli(["pr-ready", "--repo", R, "--pr", "8"], gh, self.ENV), 1)
+        self.assertEqual(gh.writes(), [])
+
+    def test_fork_pr_refused(self):
+        gh = FakeGh({("GET", f"repos/{R}/pulls/8"): {"number": 8, "head": {"ref": "dante/5", "repo": {"full_name": "f/t"}}}})
+        self.assertEqual(self.run_cli(["resolve-threads", "--repo", R, "--pr", "8", "--issue", "5"], gh, self.ENV), 1)
+        self.assertEqual(gh.writes(), [])
+
+    def test_own_pr_allowed(self):
+        gh = FakeGh({("GET", f"repos/{R}/pulls/9"): {"number": 9, "draft": False, "node_id": "N9",
+                                                    "head": {"ref": "dante/5", "repo": {"full_name": R}}}})
+        self.assertEqual(self.run_cli(["pr-ready", "--repo", R, "--pr", "9"], gh, self.ENV), 0)
+
+    def test_no_dante_id_no_pinning(self):
+        gh = FakeGh()
+        self.assertEqual(self.run_cli(["label", "--repo", R, "--issue", "6", "--stage", "none"], gh,
+                                      {"GITHUB_REPOSITORY": R}), 0)
 
 
 if __name__ == "__main__":

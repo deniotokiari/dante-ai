@@ -18,7 +18,7 @@ Execute the given tasks **in order**. Tasks live in `<dir>tasks.md` if it exists
 4. Tick the task: change its `- [ ]` to `- [x]` (the only edit you may make under `<dir>`).
 5. Commit the code, tests and tick together. Follow the project's commit convention (`project.md`
    Conventions; Conventional Commits if used). The body ends with the git trailer line `Dante-Run: <id>`, in one final block with any other trailers (e.g. `Co-Authored-By`; no blank line between them).
-   Push only if remote `origin` exists: `git push origin HEAD`.
+   Never push: the orchestrator pushes after you return.
 6. Check that `git status --porcelain` is empty. Remove caches your test runs created if they are untracked.
 
 ## When something fails
@@ -31,7 +31,7 @@ return `escalate` with what you tried.
 - Small local deviations from a task are allowed: name each in `summary`. Anything that changes an ADR, adds
   a dependency, changes data or API shape, or changes an `AC-n` → return `escalate` instead.
 - Never delete, skip or loosen tests or lint rules. Never edit QA-authored tests (files QA added, named in `qa-report.md`).
-- Work only on the current `dante/<id>` branch. Never push to the default branch, force-push, rebase or merge.
+- Work only on the current `dante/<id>` branch. Never push, force-push, rebase or merge.
 - Never write to GitHub (no `gh` writes). Never commit secrets. No unrelated changes, dead or commented-out code.
 - Before returning, self-review `git diff <default branch>...HEAD` against the tasks and `AC-n`.
 - Return `done` only when every given task is ticked and the tests pass.

@@ -28,6 +28,11 @@ All notable changes to this project are documented here. The format follows
   the first DEV push and is marked ready with `dante:in-review` after QA and REVIEWER; the events step
   classifies commands (stale and cancelled approves); `gh_ops.py pr-open` / `pr-ready`; a merged PR ends the
   run with a "done" comment.
+- Actions PR review (design step 3(c), pre-release): dante posts a COMMENT review at ready (never approves);
+  a review, review-thread comment or PR comment asking for a change starts a fix round (DEV → QA → REVIEWER →
+  push → new COMMENT review) with in-thread replies; dante resolves only threads it started;
+  `gh_ops.py review-post` / `reply` / `resolve-threads` / `push`; roles commit and the orchestrator pushes;
+  dante's scripts are allow-listed in the action and `restrict_untrusted_prs` is off for dante's own PRs.
 
 ### Fixed
 
