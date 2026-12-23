@@ -55,7 +55,9 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           set +e
-          bash evals/run.sh 2>&1 | tee "$RUNNER_TEMP/evals.out"
+          # Local mode: on GITHUB_ACTIONS=true the orchestrator would take Actions mode (run.sh, from the base
+          # branch, may not unset it yet).
+          env -u GITHUB_ACTIONS bash evals/run.sh 2>&1 | tee "$RUNNER_TEMP/evals.out"
           echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           r=$(sed -n 's/^report: //p' "$RUNNER_TEMP/evals.out" | tail -1)
           # An aborted run prints no report line but may have written part of one.
