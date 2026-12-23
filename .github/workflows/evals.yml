@@ -1,0 +1,87 @@
+# Behavior evals on dante-ai PRs (design 5.9): every case in evals/cases, run from the base branch's evals/
+# against this PR's plugin, then one advisory report comment, updated in place. Not a required check. Uses
+# model credits (roughly $5-10 a run). Never runs on fork or Dependabot PRs: they get no secrets.
+name: evals
+
+on:
+  pull_request:
+    paths:
+      - 'skills/**'
+      - 'agents/**'
+      - 'commands/**'
+      - 'templates/**'
+      - 'scripts/**'
+      - '.github/workflows/dante-run.yml'
+      - '.github/workflows/evals.yml'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: evals-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  evals:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      CLAUDE_CODE_VERSION: "2.1.345" # the version the pinned claude-code-action runs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Cases from the base branch
+        run: |
+          git checkout "$BASE_SHA" -- evals/
+          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed"
+
+      - name: Install Claude Code
+        run: npm install -g "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+
+      - name: Run the evals
+        id: run
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set +e
+          bash evals/run.sh 2>&1 | tee "$RUNNER_TEMP/evals.out"
+          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          echo "report=$(sed -n 's/^report: //p' "$RUNNER_TEMP/evals.out" | tail -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-reports
+          path: evals/reports/
+          if-no-files-found: ignore
+
+      - name: Report comment
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ steps.run.outputs.report }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          python3 -I scripts/evals_report.py post --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER"
+          --report "${REPORT:-none}" --changed-file "$RUNNER_TEMP/changed" --run-url "$RUN_URL"
+
+      - name: Result
+        env:
+          CODE: ${{ steps.run.outputs.code }}
+        run: |
+          case "$CODE" in
+            0) echo "all cases passed" ;;
+            3) echo "::warning::some cases hit their turn budget (BUDGET)" ;;
+            *) echo "::error::eval cases failed (see the report comment)"; exit 1 ;;
+          esac

@@ -1,0 +1,105 @@
+"""Tests for evals_report.py. Run: python3 -I -m unittest discover -s scripts -p 'test_*.py'"""
+import json
+import re
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import evals_report as er  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+REPORT = "# dante eval report 1\n\n| case | outcome | detail |\n|---|---|---|\n| init | PASS | id `init` |\n"
+URL = "https://github.com/o/r/actions/runs/1"
+R = "o/r"
+
+
+class FakeGh:
+    """Answers `gh api [-X M] <path> [--input -]` from {(method, path): data}; records calls and stdin."""
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, args, stdin=None):
+        self.calls.append((list(args), stdin))
+        method = args[args.index("-X") + 1] if "-X" in args else "GET"
+        path = next(a for a in args[1:] if a.startswith("repos/"))
+        return json.dumps(self.answers.get((method, path), {}))
+
+
+def comment(id, login, body):
+    return {"id": id, "user": {"login": login}, "body": body}
+
+
+class Body(unittest.TestCase):
+    def test_body_marker_first(self):
+        self.assertTrue(er.body(REPORT, ["skills/x/SKILL.md"], URL).startswith(er.MARKER + "\n"))
+
+    def test_body_changes_own_evaluation(self):
+        for path in ("evals/run.sh", ".github/workflows/x.yml", "evals/cases/init.md"):
+            b = er.body(REPORT, ["skills/a.md", path], URL)
+            self.assertIn("this PR changes its own evaluation", b.split("\n")[1], path)
+
+    def test_body_plain_change(self):
+        b = er.body(REPORT, ["skills/a.md", "scripts/x.py"], URL)
+        self.assertNotIn("changes its own evaluation", b)
+        self.assertIn("Advisory eval report (not a required check)", b)
+        self.assertIn("| init | PASS |", b)
+        self.assertIn(URL, b)
+
+    def test_body_no_report_says_failed(self):
+        for rep in (None, "", "   \n"):
+            b = er.body(rep, ["skills/a.md"], URL)
+            self.assertIn(f"the eval run failed before writing a report: {URL}", b)
+
+
+class Post(unittest.TestCase):
+    PATH = f"repos/{R}/issues/7/comments?per_page=100"
+
+    def test_post_creates(self):
+        gh = FakeGh({("GET", self.PATH): [comment(1, "bob", "hi")], ("POST", f"repos/{R}/issues/7/comments"): {"id": 9}})
+        self.assertEqual(er.post(gh, R, 7, er.MARKER + "\nX"), {"action": "created", "id": 9})
+
+    def test_post_updates_own_marker_comment(self):
+        old = [comment(3, "github-actions[bot]", er.MARKER + "\nold"), comment(5, "github-actions[bot]", er.MARKER + "\nolder?"),
+               comment(6, "github-actions[bot]", "other bot text")]
+        gh = FakeGh({("GET", self.PATH): old, ("PATCH", f"repos/{R}/issues/comments/5"): {"id": 5}})
+        self.assertEqual(er.post(gh, R, 7, er.MARKER + "\nnew"), {"action": "updated", "id": 5})
+        self.assertEqual([c[0][2] for c in gh.calls if "-X" in c[0]], ["PATCH"])
+
+    def test_post_ignores_human_marker_comment(self):
+        gh = FakeGh({("GET", self.PATH): [comment(3, "bob", er.MARKER + "\nfake")],
+                     ("POST", f"repos/{R}/issues/7/comments"): {"id": 9}})
+        self.assertEqual(er.post(gh, R, 7, er.MARKER + "\nX")["action"], "created")
+
+    def test_post_body_never_on_command_line(self):
+        gh = FakeGh({("GET", self.PATH): [], ("POST", f"repos/{R}/issues/7/comments"): {"id": 9}})
+        er.post(gh, R, 7, er.MARKER + "\nSECRET-BODY")
+        for args, stdin in gh.calls:
+            self.assertFalse(any("SECRET" in a for a in args))
+        self.assertIn("SECRET-BODY", json.loads(gh.calls[-1][1])["body"])
+
+
+class Workflow(unittest.TestCase):
+    TEXT = (ROOT / ".github/workflows/evals.yml").read_text()
+
+    def test_workflow_skips_forks_and_dependabot(self):
+        self.assertRegex(self.TEXT, r"(?m)^\s+if: github\.event\.pull_request\.head\.repo\.full_name == github\.repository"
+                                    r" && github\.actor != 'dependabot\[bot\]'$")
+
+    def test_workflow_event_fields_only_via_env(self):
+        # Event fields appear only in `if:`, `group:` or `NAME: ${{ … }}` env lines, never inside a script.
+        for line in self.TEXT.split("\n"):
+            if "github.event." in line:
+                self.assertRegex(line, r"^\s+(if|group|[A-Z_]+): ", line)
+        self.assertIn('git checkout "$BASE_SHA" -- evals/', self.TEXT)
+
+    def test_workflow_paths_and_concurrency(self):
+        for p in ("skills/**", "agents/**", "commands/**", "templates/**", "scripts/**",
+                  ".github/workflows/dante-run.yml", ".github/workflows/evals.yml"):
+            self.assertIn(f"- '{p}'", self.TEXT)
+        self.assertIn("cancel-in-progress: true", self.TEXT)
+        self.assertRegex(self.TEXT, r"timeout-minutes: [0-9]+")
+
+
+if __name__ == "__main__":
+    unittest.main()
