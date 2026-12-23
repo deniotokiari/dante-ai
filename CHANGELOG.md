@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `evals.yml`: every eval case on dante-ai PRs that touch the plugin, with one advisory report comment
+  (`scripts/evals_report.py`); `CODEOWNERS`; dante-ai's own `dependabot.yml`.
+- `gh_ops.py reply` answers each event once (`--issue`, `--event-id`, a reply marker); the orchestrator's Done
+  step replies in any review thread a stopped round left unanswered (gap F8).
+- Every role agent says its hand-back message is the whole return block; `check_repo.py` checks it (gap F9).
+
 - Local core (design step 1): plugin manifest and marketplace; `/dante:run` and `/dante:approve`; the
   orchestrator with the `quick-fix` pipeline, plan gate, resume from `status.md`, role results and stop
   options; `project-context`; local `gh-collab` with deterministic secret and hidden-text redaction; DEV

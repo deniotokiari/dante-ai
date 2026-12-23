@@ -883,7 +883,10 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   an **advisory** report comment. `evals/` is taken from the base SHA (`git checkout $BASE_SHA -- evals/`).
   If the PR changes `evals/**` or `.github/**`, the report starts with "this PR changes its own evaluation".
   CODEOWNERS covers those paths. `concurrency` cancel-in-progress, `timeout-minutes`, per-case `--max-turns`.
-  No runs on fork PRs.
+  No runs on fork PRs. Built: `.github/workflows/evals.yml` (also runs when it changes itself; skips Dependabot
+  PRs; installs the Claude Code version the pinned action runs) and `scripts/evals_report.py`, which keeps one
+  comment per PR (marker `<!-- dante-ai:evals -->`) and says so when the run wrote no report. The job fails when a
+  case FAILs, but it is not a required check: the result stays advisory.
 - **Weekly / manual** `[post-v0: step 6]`: full run → `dante-audit` (invoked by name; its description keeps it out of dante runs)
   reads the report → at most one improvement PR (opened with
   the App token so `evals.yml` runs on it). The before/after numbers come from `evals.yml` reports, never
@@ -1080,6 +1083,7 @@ Hidden marker `<!-- dante:<kind>:<id> -->` as the last line of dante's own comme
 id, created_at, author, body, writer, command}]}`; a `review` event also has `state`, a `review_comment` event
 `path`, `line`, `review_id` and `in_reply_to` (the thread's root comment). `gh_ops.py` ops: `post`, `label`,
 `ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`.
+`reply` answers one event once: `--issue`, `--event-id`, and the marker `<!-- dante:reply:<issue>:<event id> -->`.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
 
@@ -1268,8 +1272,8 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F5 | change vs reply-only at `in-review` is the model's judgement; a remark misread as a change costs one fix round, a change misread as a remark gets a reply only | evals for Actions mode (D1) |
 | F6 | on a PR event the action skips itself when the caller workflow in the PR's merge commit differs from the default branch's (seen right after a caller re-pin); the job stays green and nothing is posted | a check step after the action: no execution log → post "run skipped; comment to retry" |
 | F7 | the Dependabot bump of the caller (dependency name `deniotokiari/dante-ai`, SHA and `# vX.Y.Z` comment) is unverified: Dependabot only bumps to tags, and none exists yet | at `v0.1.0` (step 4) |
-| F8 | a review round stopped after DEV's push (then `retry`) posts no "fixed in" reply in the human's thread: the reply is due right after DEV's push, and the retry resumes after it; the ready comment still names the change | orchestrator: on a review-round retry, reply in each thread of the round's events |
-| F9 | a role subagent may end through Claude Code's `SubagentHandback` with a placeholder instead of its return block (seen once, DEV, Claude Code 2.1.345); the orchestrator stops with `retry` as designed | role prompts: the hand-back message, if any, is the return block |
+| F8 | fixed (step 4): a review round writes a `pending` line per thread before DEV; Done (Actions) replies in any thread still `pending`; `reply` is idempotent per event, so the sweep never double-replies | — |
+| F9 | mitigated (step 4): every role agent says its hand-back message is the whole return block, never a placeholder (`check_repo.py` `AGENT_RESULT`); a placeholder still stops the run with `retry` | if seen again: the orchestrator reads the subagent's output file |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |
 | A14–A16 | release tag before main CI is green; images in replies; QA `Head:` vs QA's own test commits | build |
 | B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; monorepos; comment language | after dogfooding, as targets report them |
