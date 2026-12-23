@@ -176,3 +176,17 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Pinned script args | in an Actions run, `gh_ops.py` accepts only this repo, `DANTE_ID` and its own PR; the plugin folder is read-only | trusting the model's arguments behind an allow-list | builder (final review) |
 | In-review order | finish an unfinished Done, classify all events, answer reply-only, cursor to the last event, one round for the changes; thread replies right after DEV's push | per-event routing (cursor could move back; replies lost if the round stops) | builder (final review) |
 
+**Rev 13 decisions** (taken while building step 3(d) `/dante:init`, 2026-12-23; the step-3(d) plan was approved
+by the user, and the rows marked `builder` came up during the build and await the user's review):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Init split | a stdlib script (`dante_init.py`: pin, render, merge, checks, facts) with unit tests; the command does order, questions, the CI-copy rule, git and the PR | all in the prompt (not testable); all in the script (the CI-copy rule needs judgement) | user (plan) |
+| Pin before a release | `--sha <commit>`, label `pre-v<version>`; with no tag and no `--sha`, init stops | the plugin checkout's own HEAD (a marketplace install is not a git clone) | user (plan) |
+| `dante` label | init creates it when missing | the user creates it by hand (B4; nothing can be labelled until then) | user (plan) |
+| Existing `github-actions` entry | left alone; the PR body shows how to limit it | a second entry (Dependabot rejects it) | user (plan) |
+| Offline mode | no GitHub remote → write and commit only | refusing (evals could not run init) | user (plan) |
+| Matrix collapse | the newest value | the first value; every value (a composite runs once) | user (plan) |
+| Line-based merges | YAML and CLAUDE.md are merged as text; bytes outside dante's part are kept | a YAML parser (not in the stdlib; reformats the file) | builder |
+| Free-plan private repo | a 403 "Upgrade to GitHub Pro" on protection means none is possible, warned as `no-approving-review` | `cannot-read` (wrong: nothing to read) | builder (sandbox smoke) |
+| Init commits | no attribution trailer; `install` or `upgrade … to` subject | a `Co-Authored-By` line (dante's own commits have none) | builder |
