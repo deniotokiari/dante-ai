@@ -57,7 +57,9 @@ jobs:
           set +e
           # Local mode: on GITHUB_ACTIONS=true the orchestrator would take Actions mode (run.sh, from the base
           # branch, may not unset it yet).
-          env -u GITHUB_ACTIONS bash evals/run.sh 2>&1 | tee "$RUNNER_TEMP/evals.out"
+          # --keep leaves each case's temp repo under $TMPDIR; they are uploaded below for diagnosis.
+          mkdir -p "$RUNNER_TEMP/eval-repos"
+          TMPDIR="$RUNNER_TEMP/eval-repos" env -u GITHUB_ACTIONS bash evals/run.sh --keep 2>&1 | tee "$RUNNER_TEMP/evals.out"
           echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           r=$(sed -n 's/^report: //p' "$RUNNER_TEMP/evals.out" | tail -1)
           # An aborted run prints no report line but may have written part of one.
@@ -71,6 +73,16 @@ jobs:
           name: eval-reports
           path: evals/reports/
           if-no-files-found: ignore
+
+      - name: Upload the case repos
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-repos
+          path: ${{ runner.temp }}/eval-repos/
+          include-hidden-files: true # each repo's .git holds the commits the checks read
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Report comment
         if: always()

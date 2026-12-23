@@ -118,10 +118,14 @@ class Workflow(unittest.TestCase):
 
     def test_workflow_runs_evals_in_local_mode(self):
         # The orchestrator and gh_ops pick Actions mode on GITHUB_ACTIONS=true; the evals test local mode.
-        self.assertIn("env -u GITHUB_ACTIONS bash evals/run.sh", self.TEXT)
+        self.assertIn("env -u GITHUB_ACTIONS bash evals/run.sh", self.TEXT)  # also with --keep below
 
     def test_run_sh_unsets_github_actions(self):
         self.assertRegex((ROOT / "evals/run.sh").read_text(), r"(?m)^unset GITHUB_ACTIONS")
+
+    def test_workflow_keeps_case_repos(self):
+        self.assertIn('TMPDIR="$RUNNER_TEMP/eval-repos" env -u GITHUB_ACTIONS bash evals/run.sh --keep', self.TEXT)
+        self.assertIn("include-hidden-files: true", self.TEXT)
 
     def test_workflow_paths_and_concurrency(self):
         for p in ("skills/**", "agents/**", "commands/**", "templates/**", "scripts/**",
