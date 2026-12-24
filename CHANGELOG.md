@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `/dante:init`'s Dependabot merge keeps a column-0 comment with the top-level key below it (#11, built by dante
+  in #12).
+- Evals run in local mode on CI; the `feature` trailer check matches the `Dante-Run:` line; `evals.yml` uploads
+  each case's repo.
+- `test_check_repo.py` no longer reads `GITHUB_REF` (it failed `ci.yml` on the `v0.1.0` tag).
+
 ## [0.1.0] - 2026-12-24
 
 First release.

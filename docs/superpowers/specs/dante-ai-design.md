@@ -1173,6 +1173,9 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
 4. **Dogfood:** `evals.yml` on PRs, hand-cut `v0.1.0`, dante-ai's own caller via `/dante:init`.
    **Done when:** `evals.yml` posts an advisory report on a PR; `v0.1.0` is tagged and the marketplace pins
    it; one real dante-ai issue reaches a merged PR via dante (§1 v0 done).
+   **Done** (2026-12-24): the report comment on PR #7 (7/7 PASS first on PR #9); `v0.1.0` tagged on `866345c`
+   after a sandbox canary (ci on the tag failed in a test that read `GITHUB_REF`, fixed in #9, not re-tagged);
+   dante-ai's caller installed by `/dante:init` (#10); issue #11 planned, built, reviewed and merged as #12.
 5. **More pipelines:** `release`, `product`, `chore` (incl. the release tag job), slice dependencies, and
    the canary repo + smoke checklist for dante-ai's own releases (`SP-22`–`SP-24`).
    **Done when:** an eval case per pipeline passes; a dante-ai release is cut through the `release`

@@ -203,3 +203,7 @@ and the rows marked `builder` came up during the build and await the user's revi
 | dante-ai's own Dependabot | a plain `github-actions` entry, so `/dante:init` leaves it alone | init's dante-ai-only entry (would not bump claude-code-action) | user (plan) |
 | Eval CLI version | `@anthropic-ai/claude-code` at the version the pinned action runs | latest (evals and runs would drift) | user (plan) |
 | Event fields in evals.yml | only in `if:`, `group:` and env lines; a test enforces it | inline `${{ }}` in `with:` (safe there, but the rule is simpler kept strict) | builder |
+| Evals mode on CI | `evals.yml` and `run.sh` unset `GITHUB_ACTIONS`: the cases test local mode | letting the runner's `GITHUB_ACTIONS=true` through (every case ran in Actions mode, init refused) | builder |
+| Eval trailer check | matches a line exactly `Dante-Run: <id>`, as dante does (5.13) | git's trailer parser (a blank line before an attribution trailer defeats it) | builder |
+| Eval diagnosis | `evals.yml` keeps each case's repo and uploads it (7 days) | reports only (a CI-only failure could not be read) | builder |
+| A tag whose CI fails in a test | the tag stays; the test is fixed on `main` (5.11: never re-tag) | moving `v0.1.0` to the fix | user (asked) |

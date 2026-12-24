@@ -7,8 +7,9 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 - Design steps 1–2 are built: `quick-fix` and `feature` pipelines with all v0 roles (PO, BA, UI/UX, SA, DEV,
   QA, REVIEWER) and the eval runner. Steps 3(a) (Actions: label → plan comment, replies, cursor), 3(b)
   (approve → build → draft PR → ready), 3(c) (COMMENT review, PR review → fixes) and 3(d) (`/dante:init`)
-  are built. Step 4 (dogfood) is in progress: `evals.yml` is built and `v0.1.0` is released (the marketplace
-  pins the tag); next is dante-ai's own caller via `/dante:init`. Build order: design doc, §7.
+  are built. Step 4 (dogfood) is done: `evals.yml`, the `v0.1.0` release (the marketplace pins the tag), and
+  dante-ai's own caller (`.github/workflows/dante.yml`, installed by `/dante:init`). New work on dante-ai can go
+  through issues labelled `dante`. Next is step 5. Build order: design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
 ## Layout
