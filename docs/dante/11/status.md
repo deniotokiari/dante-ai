@@ -2,7 +2,7 @@
 dante_version: 0.1.0
 pipeline: quick-fix
 reason: one function in one script, 3 acceptance criteria, no new dependency or data shape change
-stage: building
+stage: in-review
 roles_done: [dev, qa, reviewer]
 skipped: [po, ba, uiux, sa: quick-fix]
 pr: 12
