@@ -137,8 +137,9 @@ commands/
 scripts/
   automerge_gate.py      # deterministic auto-merge gate (5.12); python3 stdlib + gh; run from the pinned dante-ai checkout
   test_automerge_gate.sh # table test of the gate on canned gh output
-  check_repo.py          # dante-ai's own deterministic checks (5.9): manifests, frontmatter, version vs tag, caller template
-  dante_resolve.py       # the resolve job (5.6): sender trust, event filters, <id>; writes run/id/cleanup outputs
+  check_repo.py          # dante-ai's own deterministic checks (5.9): manifests, frontmatter, version vs tag and pin/CHANGELOG, caller template
+  dante_resolve.py       # the resolve job (5.6): sender trust, event filters, <id>; writes run/id/cleanup/merged outputs
+  dante_release.py       # the release-tag job (5.6): reads release-notes.md via gh api, creates the release, never re-tags
   dante_events.py        # the events step (5.6): events after the cursor with a writer flag; SELF_LOGINS lives here
 templates/               # files written into target repos only
   workflows/dante.yml    # thin caller (5.6); SHA + version filled in by /dante:init
