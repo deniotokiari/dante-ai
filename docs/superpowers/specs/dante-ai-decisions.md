@@ -190,3 +190,16 @@ by the user, and the rows marked `builder` came up during the build and await th
 | Line-based merges | YAML and CLAUDE.md are merged as text; bytes outside dante's part are kept | a YAML parser (not in the stdlib; reformats the file) | builder |
 | Free-plan private repo | a 403 "Upgrade to GitHub Pro" on protection means none is possible, warned as `no-approving-review` | `cannot-read` (wrong: nothing to read) | builder (sandbox smoke) |
 | Init commits | no attribution trailer; `install` or `upgrade … to` subject | a `Co-Authored-By` line (dante's own commits have none) | builder |
+
+**Rev 14 decisions** (taken while building step 4 dogfooding, 2026-12-23; the step-4 plan was approved by the user,
+and the rows marked `builder` came up during the build and await the user's review):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Lost thread reply (F8) | `pending` lines per thread before DEV, a reply sweep at Done (Actions), `reply` idempotent per event via a marker | replying only right after DEV's push (a stop and `retry` lose it) | user (plan) |
+| Placeholder hand-back (F9) | one sentence in every role agent, enforced by `check_repo.py` | orchestrator reads the subagent's output file (not needed until seen again) | user (plan) |
+| Evals failure signal | the `evals` job fails when a case FAILs; not a required check | always green (hides failures) | user (plan) |
+| evals.yml self-trigger | it runs when `evals.yml` itself changes | only the design's path list (a workflow change would go untested) | user (plan) |
+| dante-ai's own Dependabot | a plain `github-actions` entry, so `/dante:init` leaves it alone | init's dante-ai-only entry (would not bump claude-code-action) | user (plan) |
+| Eval CLI version | `@anthropic-ai/claude-code` at the version the pinned action runs | latest (evals and runs would drift) | user (plan) |
+| Event fields in evals.yml | only in `if:`, `group:` and env lines; a test enforces it | inline `${{ }}` in `with:` (safe there, but the rule is simpler kept strict) | builder |

@@ -1,0 +1,5 @@
+# Changes here can change how dante-ai judges itself (design 5.9): a human reviews them.
+/evals/ @deniotokiari
+/scripts/ @deniotokiari
+/skills/*/scripts/ @deniotokiari
+/.github/ @deniotokiari

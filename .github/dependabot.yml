@@ -1,0 +1,7 @@
+# Bumps claude-code-action and the other actions dante-run.yml pins, and dante-ai's own caller (design 5.1).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

@@ -10,12 +10,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import check, main, parse_frontmatter  # noqa: E402
 
+RESULT = ("Your final message must end with this block.\n\n```dante-result\nresult: done\n```\n\n"
+          "If you hand back through a tool, its message is that block, never a placeholder.\n")
 BASE = {
     ".claude-plugin/plugin.json": json.dumps({"name": "dante", "version": "0.1.0"}),
     ".claude-plugin/marketplace.json": json.dumps(
         {"name": "dante-ai", "owner": {"name": "x"}, "plugins": [{"name": "dante", "source": "./"}]}),
     "skills/x/SKILL.md": "---\nname: x\ndescription: Use only in dante runs.\n---\nbody\n",
-    "agents/dev.md": "---\nname: dev\ndescription: d\ntools: Read, Bash\nmodel: inherit\nskills: x\n---\nbody\n",
+    "agents/dev.md": "---\nname: dev\ndescription: d\ntools: Read, Bash\nmodel: inherit\nskills: x\n---\n" + RESULT,
     "commands/run.md": "---\ndescription: run\n---\nbody\n",
 }
 
@@ -35,7 +37,7 @@ def kinds(findings):
     return [k for k, _, _ in findings]
 
 
-AGENT = "---\nname: dev\ndescription: d\ntools: {tools}\nmodel: inherit\nskills: {skills}\n---\n"
+AGENT = "---\nname: dev\ndescription: d\ntools: {tools}\nmodel: inherit\nskills: {skills}\n---\n" + RESULT.replace("{", "{{").replace("}", "}}")
 
 
 class CheckRepoTest(unittest.TestCase):
@@ -59,7 +61,7 @@ class CheckRepoTest(unittest.TestCase):
         self.assertIn("NAME_NOT_DIR", kinds(f))
 
     def test_agent_missing_tools_or_model(self):
-        f = check(make_repo({"agents/dev.md": "---\nname: dev\ndescription: d\n---\n"}), None)
+        f = check(make_repo({"agents/dev.md": "---\nname: dev\ndescription: d\n---\n" + RESULT}), None)
         self.assertEqual(kinds(f), ["MISSING_FIELD", "MISSING_FIELD"])
 
     def test_agent_unknown_skill(self):
@@ -83,6 +85,14 @@ class CheckRepoTest(unittest.TestCase):
         self.assertEqual(kinds(check(make_repo({"agents/dev.md": bad}), None)), ["MCP_TOOL"])
         ok = bad.replace("name: dev", "name: uiux")
         self.assertEqual(check(make_repo({"agents/dev.md": None, "agents/uiux.md": ok}), None), [])
+
+    def test_agent_without_result_block(self):
+        bad = AGENT.format(tools="Read", skills="x").replace("```dante-result", "```text")
+        self.assertEqual(kinds(check(make_repo({"agents/dev.md": bad}), None)), ["AGENT_RESULT"])
+
+    def test_agent_without_handback_rule(self):
+        bad = AGENT.format(tools="Read", skills="x").replace("never a placeholder", "if you like")
+        self.assertEqual(kinds(check(make_repo({"agents/dev.md": bad}), None)), ["AGENT_RESULT"])
 
     def test_agent_name_not_file(self):
         f = check(make_repo({"agents/dev.md": AGENT.format(tools="Read", skills="x").replace("name: dev", "name: qa")}), None)
@@ -164,7 +174,7 @@ class CheckRepoTest(unittest.TestCase):
         self.assertEqual(f, [])
 
     def test_block_list_skills(self):
-        ok = "---\nname: dev\ndescription: d\ntools: Read\nmodel: inherit\nskills:\n  - x\n---\n"
+        ok = "---\nname: dev\ndescription: d\ntools: Read\nmodel: inherit\nskills:\n  - x\n---\n" + RESULT
         self.assertEqual(check(make_repo({"agents/dev.md": ok}), None), [])
         bad = ok.replace("  - x", "  - nope")
         self.assertEqual(kinds(check(make_repo({"agents/dev.md": bad}), None)), ["UNKNOWN_SKILL"])

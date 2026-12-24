@@ -11,6 +11,8 @@
 # Report: evals/reports/<UTC stamp>/report.md, with each step's JSON output next to it.
 # Exit: 0 all PASS · 1 any FAIL · 3 no FAIL but some BUDGET.
 set -euo pipefail
+# Evals test local mode: the orchestrator and gh_ops switch to Actions mode on GITHUB_ACTIONS=true (a CI runner).
+unset GITHUB_ACTIONS
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CASES_DIR="${DANTE_EVAL_CASES_DIR:-$ROOT/evals/cases}"
