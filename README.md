@@ -1,19 +1,27 @@
 # dante-ai
 
 A Claude Code plugin (`dante`) that runs a software-development lifecycle through roles (PO, BA, UI/UX,
-SA, DEV, DEVOPS, QA, REVIEWER), locally and, later, in GitHub Actions. It takes an intake (text or a GitHub
+SA, DEV, DEVOPS, QA, REVIEWER), locally and in GitHub Actions. It takes an intake (text or a GitHub
 issue), picks the smallest pipeline that fits, stops for your approval of the plan, and drives the change to a
 QA-verified branch.
 
-**Status:** pre-release. Built so far, local only (design steps 1–2): the `quick-fix` pipeline and the
-`feature` pipeline, with all v0 roles (PO, BA, UI/UX, SA, DEV, QA, REVIEWER). DEVOPS, the other pipelines,
-GitHub Actions and `/dante:init` come in later steps. See [the design](docs/superpowers/specs/dante-ai-design.md), §7.
+**Status:** v0.1.0, the first release. Built: the `quick-fix` and `feature` pipelines with the v0 roles (PO,
+BA, UI/UX, SA, DEV, QA, REVIEWER), locally and in GitHub Actions, and `/dante:init`. DEVOPS and the other
+pipelines come later. See [the design](docs/superpowers/specs/dante-ai-design.md), §7. Changes:
+[CHANGELOG](CHANGELOG.md).
 
-## Use it locally (before the first release)
+## Install
 
-```bash
-claude --plugin-dir /path/to/dante-ai
+In Claude Code 2.1.275 or later:
+
 ```
+/plugin install dante --marketplace deniotokiari/dante-ai
+```
+
+The marketplace pins the plugin to the release tag. To work on dante-ai itself, run
+`claude --plugin-dir /path/to/dante-ai` instead.
+
+## Use it locally
 
 In the target repo (clean work tree, at least one commit):
 
@@ -29,18 +37,17 @@ In the target repo (clean work tree, at least one commit):
 All state lives in `docs/dante/<id>/` on the run's branch (`status.md`, `plan.md`, `qa-report.md`, …), so a
 run resumes in any new session. dante never pushes to your default branch and never merges.
 
-## Use it in GitHub Actions (pre-release, step 3(d))
+## Use it in GitHub Actions
 
-Not ready for real repositories yet: in Actions dante plans, asks and revises the plan, and `/dante approve`
-builds and opens a draft PR that it marks ready after QA and review, with its own COMMENT review (it never
-approves). A review or PR comment that asks for a change gets a fix push and a reply; "thanks" gets a reply.
-To try it in a test repository you own:
+In Actions dante plans, asks and revises the plan, and `/dante approve` builds and opens a draft PR that it
+marks ready after QA and review, with its own COMMENT review (it never approves). A review or PR comment that
+asks for a change gets a fix push and a reply; "thanks" gets a reply. To install it in a repository:
 
 1. Install the Claude GitHub App on the repository (https://github.com/apps/claude).
 2. Add the secret yourself: `gh secret set CLAUDE_CODE_OAUTH_TOKEN` (value from `claude setup-token`), or
    `ANTHROPIC_API_KEY`.
-3. In a clean checkout of the repository, run `/dante:init --sha <dante-ai commit>` (before the first release
-   there is no tag to pin). It needs `gh` logged in with the `workflow` scope. It checks the repository's
+3. In a clean checkout of the repository, run `/dante:init`. It pins the caller to the commit of this
+   release's tag (`--sha <dante-ai commit>` pins a commit instead). It needs `gh` logged in with the `workflow` scope. It checks the repository's
    settings and warns (it never changes them), creates the `dante` label, and opens a PR from `dante/init`
    with the caller workflow, a setup composite copied from your CI, a Dependabot entry and a `CLAUDE.md`
    block. Merge it. Run it again to move the pin; with the same pin it changes nothing.

@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [.claude-plugin/, skills/, agents/, commands/, templates/, evals/, scripts/, .github/, .claude/skills/dante-audit/]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # dante-ai — Design
@@ -1271,7 +1271,7 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |
 | F5 | change vs reply-only at `in-review` is the model's judgement; a remark misread as a change costs one fix round, a change misread as a remark gets a reply only | evals for Actions mode (D1) |
 | F6 | on a PR event the action skips itself when the caller workflow in the PR's merge commit differs from the default branch's (seen right after a caller re-pin); the job stays green and nothing is posted | a check step after the action: no execution log → post "run skipped; comment to retry" |
-| F7 | the Dependabot bump of the caller (dependency name `deniotokiari/dante-ai`, SHA and `# vX.Y.Z` comment) is unverified: Dependabot only bumps to tags, and none exists yet | at `v0.1.0` (step 4) |
+| F7 | the Dependabot bump of the caller (dependency name `deniotokiari/dante-ai`, SHA and `# vX.Y.Z` comment) is unverified: Dependabot only bumps to a newer tag, and `v0.1.0` is the first | at the next release |
 | F8 | fixed (step 4): a review round writes a `pending` line per thread before DEV; Done (Actions) replies in any thread still `pending`; `reply` is idempotent per event, so the sweep never double-replies | — |
 | F9 | mitigated (step 4): every role agent says its hand-back message is the whole return block, never a placeholder (`check_repo.py` `AGENT_RESULT`); a placeholder still stops the run with `retry` | if seen again: the orchestrator reads the subagent's output file |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |

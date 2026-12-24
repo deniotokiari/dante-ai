@@ -7,8 +7,8 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 - Design steps 1–2 are built: `quick-fix` and `feature` pipelines with all v0 roles (PO, BA, UI/UX, SA, DEV,
   QA, REVIEWER) and the eval runner. Steps 3(a) (Actions: label → plan comment, replies, cursor), 3(b)
   (approve → build → draft PR → ready), 3(c) (COMMENT review, PR review → fixes) and 3(d) (`/dante:init`)
-  are built. Step 4 (dogfood) is in progress: `evals.yml` is built; next are `v0.1.0` and dante-ai's own
-  caller via `/dante:init`. Build order: design doc, §7.
+  are built. Step 4 (dogfood) is in progress: `evals.yml` is built and `v0.1.0` is released (the marketplace
+  pins the tag); next is dante-ai's own caller via `/dante:init`. Build order: design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
 ## Layout
@@ -28,7 +28,8 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 - `evals/cases/<name>.md`: behavior cases (fixture, `setup` / `steps` / `checks` blocks; format in design §5.9),
   run by `evals/run.sh`. Reports go to `evals/reports/` (gitignored). `.github/workflows/evals.yml` runs them on
   PRs and posts one advisory comment (`scripts/evals_report.py`).
-- Planned, not built yet: releases; full layout in the design doc, §5.1.
+- Releases are cut by hand: `plugin.json` version, a CHANGELOG section, the marketplace `ref`, then the tag
+  (`ci.yml` on the tag checks they agree). Full layout in the design doc, §5.1.
 
 ## Commands
 - All of these run in `ci.yml` (job `checks`):
