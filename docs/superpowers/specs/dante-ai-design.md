@@ -6,7 +6,7 @@ updated: 2026-12-24
 
 # dante-ai — Design
 
-Status: active, rev 12 · Date: 2026-12-23 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 15 · Date: 2026-12-24 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -445,8 +445,37 @@ files, CHANGELOG and release notes. **Never publishes or deploys** (user decisio
 | Skill | Purpose |
 |---|---|
 | `devops-ci` | Add or repair CI and quality checks: extend the existing CI system (GitHub Actions only if none exists; never migrate); add only checks that already run locally. **Audit mode** `[post-v0: step 5]` (report-only, for `chore` audits): CI health + outdated/vulnerable dependencies from tool output (never from memory) → `health.md`, posted by the orchestrator. |
-| `devops-release` `[post-v0: step 5]` | **Phase 1** of a release: version bump the project's way (SemVer if none; level from Conventional Commits or proposed with a reason in `plan.md`; handles a first release with no tags), `CHANGELOG.md`, and `docs/dante/<id>/release-notes.md` with front-matter `version:` (plus `publish_workflow:` when the project's release workflow accepts
-`workflow_dispatch`) and a rollback section — all in a normal release PR. Phase 2 (tag + GitHub Release after merge) is a plain shell job, not a model (5.6). |
+| `devops-release` `[post-v0: step 5(a)]` | **Phase 1** of a release: version bump the project's way (SemVer if none; level from Conventional Commits or proposed with a reason in `plan.md`; handles a first release with no tags), `CHANGELOG.md`, and `docs/dante/<id>/release-notes.md` with front-matter `version:` (plus `publish_workflow:` when the project's release workflow accepts
+`workflow_dispatch`) and a rollback section — all in a normal release PR. Phase 2 (tag + GitHub Release after merge) is a plain shell job, not a model (5.6). Details below. |
+
+**Releases** `[post-v0: step 5(a)]`:
+- **Facts are computed, not judged:** `skills/devops-release/scripts/release_facts.py` (stdlib, read-only git)
+  prints JSON: the last SemVer tag `v<x.y.z>` reachable from `HEAD` (none → `first: true`), the commit subjects
+  and bodies since it, the Conventional Commits level (`BREAKING CHANGE:` footer or `type!:` → major, but minor
+  while the version is `0.x`; any `feat` → minor; else patch; no commit in CC form → `unknown`), the proposed
+  next version, and whether `v<proposed>` already exists. The orchestrator runs it for `plan.md`; DEVOPS runs it
+  again in phase 1 and returns `escalate` if the result changed since the plan.
+- **Version choice:** a version named in the intake wins if it is valid SemVer and greater than the last tag
+  (else a question). Otherwise the script's proposal; `unknown` → the orchestrator proposes a level with a
+  reason from the commits. First release: the version already in the version file if no tag has it, else
+  `0.1.0`. No commits since the last tag → the intake is declined ("nothing to release"). Tags are always
+  `v<version>`; a SemVer pre-release (`1.2.0-rc.1`) makes a GitHub pre-release.
+- **Project rules:** DEVOPS follows the release rules the project writes down: a release section in the
+  default branch's `CLAUDE.md`, else `RELEASING.md` / `CONTRIBUTING.md`, summarized in `project.md`. They say
+  which files hold the version, what else a release PR changes, and what a human checks before merging
+  (returned as `human-check` items, so they reach the PR body). Without rules: the ecosystem's version file
+  (`package.json`, `pyproject.toml`, `Cargo.toml`, `VERSION`, …; more than one candidate → a question) and
+  Keep a Changelog. The plugin has no project-specific release logic; dante-ai's own rules live in its
+  `CLAUDE.md` (5.11).
+- **CHANGELOG:** an `[Unreleased]` section becomes `## [<version>] - <date>`; without one, the section is
+  written from the commits (and merged PR titles) since the last tag. No `CHANGELOG.md` → created, unless the
+  project rules say the project keeps none.
+- **`release-notes.md`:** front-matter `version:` (no `v`), optional `publish_workflow:` (a file name under
+  `.github/workflows/`, only when that workflow has `workflow_dispatch`); body = the GitHub Release text:
+  summary, changes, `### Upgrade notes` ("none" or exact steps), `### Rollback`. Without a publish workflow
+  the body ends with the manual publish command, if the project has one.
+- **Write limit:** the version files, `CHANGELOG.md`, the files the project rules name, and `<dir>/release-notes.md`;
+  never a tag, a release or a push of its own (the orchestrator pushes).
 
 **Workflow files in Actions** (user decision): the Claude App token can't push `.github/workflows/**`.
 In Actions, DEVOPS writes proposed `.github/**` files (workflows and the `dante-setup` composite alike) to
@@ -488,7 +517,7 @@ decline is never declined again for the same reason.
 | `quick-fix` | typo, small bug, config tweak | orchestrator writes `plan.md` | DEV → QA → REVIEW |
 | `feature` | new endpoint, new screen | PO → BA → (UI/UX if UI) → SA | DEV → QA → REVIEW |
 | `product` `[post-v0: step 5]` | new app/system from scratch | PO → BA → (UI/UX if UI) → SA | DEVOPS (setup) → DEV → QA → REVIEW, or split |
-| `release` `[post-v0: step 5]` | "release v1.2" | orchestrator writes `plan.md` | DEVOPS phase 1 → REVIEW → release PR (phase 2 on merge) |
+| `release` `[post-v0: step 5(a)]` | "release v1.2" | orchestrator writes `plan.md` | DEVOPS phase 1 → REVIEW → release PR (phase 2 on merge) |
 | `chore` `[post-v0: step 5]` | add CI, upgrade deps, audit | (SA if deps, build structure or >1 module change) | CI/quality → DEVOPS → QA → REVIEW · dependency upgrade → DEVOPS bump, DEV fixes breakage → QA → REVIEW · audit → DEVOPS report-only (no QA, no review) |
 
 - **Task owners:** in every pipeline, the build step is the orchestrator walking `tasks.md` (or `plan.md`
@@ -503,6 +532,25 @@ decline is never declined again for the same reason.
   version bump and CHANGELOG only, and release PRs never auto-merge.
 - A `chore` audit changes nothing outside `docs/dante/**`: no plan gate, no PR. The orchestrator posts
   `health.md` and the run ends.
+
+**Release pipeline** `[post-v0: step 5(a)]`:
+- **Classify:** an intake that asks to cut, prepare or publish a release (or names a version to release).
+  Other changes asked for in the same intake go to `plan.md` as deferred ("needs its own issue"); they are never
+  built in a release PR.
+- **Plan:** the orchestrator writes `intake.md` (as for `quick-fix`) and `plan.md` from `release_facts.py`
+  (5.2 DEVOPS): the version and why (named, CC level, or a proposed level with a reason), the last tag, the
+  commits going in, fixed acceptance criteria — AC-1 the version files say `<version>`; AC-2 `CHANGELOG.md`
+  has `[<version>]` with the changes since the last tag; AC-3 `release-notes.md` has `version:`, Upgrade notes
+  and Rollback — one task `T-1 (owner: devops)`, and what happens after the merge (the tag job creates
+  `v<version>` at the merge commit; publish workflow or manual command). `skipped`: `po, ba, uiux, sa, qa: release`.
+- **Build:** sync, DEVOPS (`devops-release`), push, draft PR (title: the project's convention, else
+  `chore(release): v<version>`), REVIEW, Done. No QA: Done needs only `review.md`, the PR body's `AC-n`
+  coverage comes from `review.md`, and `qa_round` stays 0.
+- **REVIEW scope (`review-code`, release mode):** the diff touches only DEVOPS's write limit; the version is
+  the one in `plan.md`, in every version file; the CHANGELOG section matches the commits since the last tag
+  (nothing missing that a user would notice, nothing invented); the notes have Upgrade notes and Rollback;
+  the project's release rules are met. Release PRs never auto-merge (5.12).
+- **After the merge:** the release tag job (5.6), never a model.
 
 **Splitting large intakes** `[post-v0: step 5]` (user decision: children unlabeled): `sa-tasks` slices are part of the parent's
 plan. After `/dante approve`, the orchestrator creates the sub-issues **without** the `dante` label, each
@@ -605,12 +653,14 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   `timeout_minutes`, `max_turns`, `max_runs_per_issue` (default `0` = no cap; when reached, the run stops and
   offers `more` (as many runs again) or `stop`; counted from `status.md` `runs[]`), the `automerge*` inputs, 5.12) and secrets passed explicitly
   (`ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`, optional `STITCH_API_KEY`; `secrets: inherit` doesn't
-  cross orgs). Everything else is in dante-ai's `dante-run.yml`, as four jobs:
+  cross orgs). Everything else is in dante-ai's `dante-run.yml`, as these jobs:
   - **`resolve`** (shell, no Claude): job `if:` filters; works out `<id>`; checks that the sender is a writer
     (Trust, below), the PR head is in this repo, the head ref is not `dante/local-*` (local PRs are
     human-handled, 5.7), and the PR is open and unmerged. Otherwise it ends as success with `run: false`, and
     nothing else runs. On a writer's `unlabeled` of `dante` it runs the cleanup (5.5 Labels) and ends with
-    `run: false`.
+    `run: false`. On `pull_request: closed` `[post-v0: step 5(a)]` it outputs `merged: true` (with `id`, the PR
+    number and `merge_commit_sha`) only when the PR was merged, its head is `dante/<id>` or `dante/<id>-r<n>`
+    in this repo, and the sender is a writer; `run` is always `false` (a closed unmerged PR: nothing, A8).
   - **`run`** (`needs: resolve`, concurrency below, `timeout-minutes`): checkout of the target's **default
     branch** with `fetch-depth: 0` (the diff, the sync merge, the lazy baseline and CHANGELOG need history;
     the orchestrator switches to `dante/<id>`, so the setup composite always comes from reviewed code),
@@ -621,7 +671,11 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
     plugin loaded from that checkout, the failure step, and an `if: always()` upload of the action's
     execution log as a workflow artifact (retention 7 days; never contains secrets the action masks).
   - **`gate`** `[post-v0: step 7]` (`needs: run`): the auto-merge gate, below.
-  - **`release-tag`** `[post-v0: step 5]`: below.
+  - **`release-tag`** `[post-v0: step 5(a)]` (`needs: resolve`, when `merged`): below.
+  - **`merged`** `[post-v0: step 5(a)]` (`needs: [resolve, release-tag]`, `if: always()` and `merged`, in the
+    `dante-<id>` concurrency group): `gh_ops.py merged` posts one "done: merged in #<pr>" comment (marker kind
+    `merged`; with "released v<ver>: <url>", or the tag job's error and the manual `gh release create`
+    command) and removes the stage labels; `dante` stays. Idempotent by the marker. Fixes F1.
 - **One pin:** the caller's `uses:` SHA is the only dante version a target holds; workflow, plugin and gate
   always come from that commit. (`job.workflow_*` is github.com only; GHES is not supported. Fallback if the
   spike finds it unreliable (`SP-2`): the OIDC `job_workflow_sha` claim, `id-token: write` is already granted.) dante-ai must be a public repo so that targets in other orgs can
@@ -630,7 +684,8 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   inputs, secrets). `dante-run.yml` fails its first step on an older value with "re-run `/dante:init`
   locally (see the release's Upgrade notes)".
 - **Triggers:** `issues: [labeled, unlabeled]` (`unlabeled`: cleanup only), `issue_comment: [created]`,
-  `pull_request_review: [submitted]`, `pull_request: [closed]` (release tag job only). Spike (`SP-16`): whether a reply in
+  `pull_request_review: [submitted]`, `pull_request: [closed]` (`release-tag` and `merged` only; a caller
+  without it keeps working, without tagging or the merged comment, 5.11). Spike (`SP-16`): whether a reply in
   an existing review thread fires `pull_request_review`; if not, add `pull_request_review_comment: [created]`.
   `reopened` is not a trigger: after a reopen, a writer comment resumes (5.5 Branch).
 - **Job `if:`:** sender is not a Bot, and one of: (issue events) the issue has the `dante` label; (issue
@@ -754,15 +809,28 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
 - **Failure step:** `if: failure() || cancelled()` (a timeout cancels the job) shell step in `run` comments "run stopped: <reason>; comment to resume"
   with a link to the run and sets `dante:needs-input` (a signal for humans; the next run rewrites labels from `status.md`). Real
   failures only: non-writer events never reach `run`.
-- **Release tag job** `[post-v0: step 5]` (plain shell, no Claude): on `pull_request: closed` when merged, head ref `dante/*`,
-  and `docs/dante/<id>/release-notes.md` exists → read `version:` → `gh release view v<ver> || gh release
-  create v<ver> --target <merge_sha> --notes-file …`. Idempotent. It uses `GITHUB_TOKEN`, whose events don't
-  start other workflows, so if `release-notes.md` names a `publish_workflow:`, the job then runs `gh workflow
-  run <file> --ref v<ver>` (`workflow_dispatch` is the exception that does start; `SP-22`). Otherwise the notes
-  list the manual command. Release PRs are always merged by a human (5.12).
+- **Release tag job** `[post-v0: step 5(a)]` (plain shell, no Claude, `GITHUB_TOKEN`): its own fetch of the
+  pinned dante-ai commit, then `python3 -I <plugin>/scripts/dante_release.py`. It never checks out or runs
+  target code: it reads, through `gh api` at `merge_commit_sha`, the `artifacts_dir` from `CLAUDE.md` and
+  `<dir>/<id>/release-notes.md`. No notes file → `released: none` and the job ends (most merges). Otherwise it
+  validates `version:` (SemVer) and `publish_workflow:` (a bare `*.yml`/`*.yaml` name), then:
+  - `gh release view v<ver>` exists and its tag is at the merge commit → nothing to do (re-runs are safe);
+  - it exists at another commit → error "v<ver> already exists at <sha>; a release is never re-tagged (5.11)";
+  - the tag `v<ver>` exists without a release → the same two cases, by the tag's commit;
+  - else `gh release create v<ver> --target <merge_sha> --title v<ver> --notes-file <body>` (front-matter
+    stripped; `--prerelease` for a SemVer pre-release);
+  - with `publish_workflow:`, `gh workflow run <file> --ref v<ver>` (a `GITHUB_TOKEN` release starts no
+    workflow, but a `workflow_dispatch` does: `SP-22`). If an older caller without `actions: write` would
+    fail at startup (`SP-39`), the job doesn't dispatch in 5(a): the key stays in the contract, and the
+    `merged` comment gives the exact `gh workflow run <file> --ref v<ver>` command for a human. Dispatching
+    from the job then waits for a `caller_version` bump that is made for another reason.
+  Outputs `released` (url or `none`) and `error` for the `merged` job. Release PRs are always merged by a human (5.12).
+  The tag lands on the merge commit, whose tree is the release PR's head only if the PR was up to date with
+  the default branch; the release PR's checks ran on its head (A14, C4: accepted, 5.11).
 - **Permissions block:** `contents: write`, `issues: write`, `pull-requests: write`, `id-token: write`,
   `actions: write` (`SP-9`). Declared in the caller (a called workflow can only lower them);
-  `dante-run.yml` lowers each job to what it needs, and only `release-tag` keeps `actions: write`.
+  `dante-run.yml` lowers each job to what it needs, and only `release-tag` keeps `actions: write`
+  (step 5(a): added to the caller template only if `SP-39` shows an older caller without it still runs).
 - **Optional Stitch** `[post-v0: step 8]`: `dante-run.yml` adds `--mcp-config` for `stitch` (http,
   `https://stitch.googleapis.com/mcp`, header `X-Goog-Api-Key` from the passed secret) only when that secret is
   non-empty, and allows `mcp__stitch__*`. No secret → no server.
@@ -778,6 +846,11 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
 - Same orchestrator, artifacts and gates (REVIEWER included; findings in chat); questions and approvals
   happen in chat. A PR is opened only if the user asks; otherwise work stays on the local branch. The auto-merge
   gate never runs locally and dante never merges locally.
+- `release` locally `[post-v0: step 5(a)]`: phase 1 as in Actions. dante never tags locally. On
+  `dante/<id>` (an issue run) the Actions tag job tags after the merge, if the caller has the trigger. On
+  `dante/local-<slug>`, Done (local) prints the commands to run by hand after the merge (`gh release create
+  v<ver> --target <merge commit> --notes-file <notes without front-matter>`, and the publish dispatch if any).
+  A merged PR still ends a later local run as done (5.5).
 - A PR from a local run (`dante/local-<slug>`) is human-handled: Actions ignores it (5.6 `resolve`). To hand a
   local run to Actions, start from an issue instead (`/dante:run #123`).
 
@@ -914,16 +987,33 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
 - SemVer; the version lives only in `plugin.json`, and `ci.yml` checks on the tag that `plugin.json` and the
   git tag agree. `marketplace.json` pins the plugin `source` to the release tag: each release PR bumps it
   (the same PR as `plugin.json`), so `/plugin install` and `/plugin update` serve only released code.
+- **Checked before the tag** `[post-v0: step 5(a)]` (C3): a tag made by the tag job's `GITHUB_TOKEN` starts no
+  `ci.yml` run, so `check_repo.py` checks on every run, not only on tags: the marketplace `ref` is
+  `v<plugin.json version>` (`PIN_VERSION`) and `CHANGELOG.md` has a `## [<version>]` section
+  (`CHANGELOG_VERSION`). The release PR's own checks prove the pair before the merge; the tag checks stay.
+  Between the merge and the tag job (seconds), the pin names a tag that doesn't exist yet (C4, accepted); if the
+  job fails, its `merged` comment gives the manual command.
+- **Release rules for dante's `release` pipeline** live in dante-ai's `CLAUDE.md` (Releases section), as any
+  project's would (5.2 DEVOPS): `plugin.json` holds the version; the marketplace `ref` becomes
+  `v<version>`; the CHANGELOG section starts with `### Upgrade notes` and `### Rollback`; the README status
+  line names the version; a `caller_version` change makes the Upgrade notes say "re-run `/dante:init`"; the
+  canary checklist below is a `human-check` item; no publish workflow (the marketplace reads the tag).
 - **Canary before each tag** `[post-v0: step 5]`: a sandbox target repo (owned by the maintainer, no real users;
   `deniotokiari/dante-sandbox`, private, also the step-3 build target) has its caller
-  pinned to the release PR's head SHA. A smoke checklist, part of the release PR body, runs there: label → plan → `/dante approve`
+  pinned to the release PR's head SHA (`/dante:init --sha <head>` there, by the maintainer). A smoke checklist, part of the release PR body, runs there: label → plan → `/dante approve`
   → draft PR → QA/REVIEWER → COMMENT review → one human review comment → fix push (→ gate, from step 7).
-  The tag is cut only when it passes; the result is linked in the release PR. Releases go through dante's own `release` pipeline once it exists (build step 5); earlier tags are cut by hand. No moving `v1` tag is
-  published.
+  The human merges only when it passes; the result is linked in the release PR. Releases go through dante's own
+  `release` pipeline once a released version has it: `v0.2.0` (which ships it) is cut by hand, then
+  Dependabot bumps dante-ai's caller to it and `/dante:init` adds the new trigger, and the next release is
+  dante's. No moving `v1` tag is published.
 - **Breaking change** (major) = renaming, removing or changing the meaning of anything listed in 5.13
   (a label, `status.md` field, artifact path or format, ID scheme, command name, `/dante` verb, CLAUDE.md block
   key, or anything in the caller contract: triggers, permissions, workflow inputs/secrets, `caller_version`). Adding an optional field, label, input, secret, verb or role
-  with a safe default is minor.
+  with a safe default is minor, and so is a caller trigger or permission that only enables a new job (below).
+- **Optional caller additions** `[post-v0: step 5(a)]`: a new trigger or permission that only enables a new
+  job is added to the caller template without a `caller_version` bump; older callers keep working without it,
+  and the release's Upgrade notes say "optional: re-run `/dante:init` to get <what>". `caller_version` changes
+  only when an older caller would break.
 - **Upgrades:** within a major, Dependabot opens a PR bumping the caller's SHA and `# vX.Y.Z` comment, with the
   release notes in its body; a human merges it (workflow files never auto-merge; projects that auto-merge
   Dependabot PRs must exclude dante-ai). Across majors, re-run `/dante:init` locally; the Dependabot entry ignores majors. If
@@ -1044,7 +1134,7 @@ the PR except where noted; roles read only their own `<id>` (and the parent's, 5
 | `qa-report.md` | QA | orchestrator, DEV, REVIEWER, gate | line 1 `Verdict: PASS \| FAIL \| BLOCKED`, `Round:`, `Head:`, `AC-n` table, `QA-n` | overwritten each round |
 | `review.md` | REVIEWER | orchestrator, DEV, gate | line 1 `Verdict: PASS \| FAIL`, `Round:`, `Head:`, `Risk:` + `Risk-reasons:` `[post-v0: step 7]` (absent until then), checklist, `R-n` | overwritten each round |
 | `ci/<path>` | DEVOPS (Actions) | human, who moves it into `.github/` | the proposed file as is | until moved |
-| `release-notes.md` `[post-v0: step 5]` | DEVOPS (`devops-release`) | release tag job | front-matter `version:`, optional `publish_workflow:`; rollback section | — |
+| `release-notes.md` `[post-v0: step 5(a)]` | DEVOPS (`devops-release`) | release tag job (at the merge commit) | front-matter `version:` (SemVer, no `v`), optional `publish_workflow:` (file name); body = the GitHub Release text with `### Upgrade notes` and `### Rollback` | merged with the release PR |
 | `health.md` `[post-v0: step 5]` | DEVOPS (audit mode) | orchestrator (posts it) | tool output summary | no PR (5.3) |
 
 **`status.md` front-matter** (5.5): `dante_version`, `pipeline`, `reason`, `stage`
@@ -1077,12 +1167,13 @@ themselves and follow the project's convention.
 **Comments** (5.6): the `/dante [text]` and `/dante approve` verbs (line 1 only); closed options `retry`,
 `re-plan`, `stop`, `more`; everything else, including `/dante fix ci` from the ready comment, is free text.
 Hidden marker `<!-- dante:<kind>:<id> -->` as the last line of dante's own comments, `kind` in
-`plan|questions|status|stopped|cleanup`. It counts only on a comment by a `SELF_LOGINS` login
+`plan|questions|status|stopped|cleanup|merged`. It counts only on a comment by a `SELF_LOGINS` login
 (`claude[bot]`, `github-actions[bot]`; one definition, in `scripts/dante_events.py`, with `PLAN_LOGINS` =
 `claude[bot]` for the plan comment). Cursor format: 5.5. Events file: `{cursor, plan_updated_at, events: [{kind,
 id, created_at, author, body, writer, command}]}`; a `review` event also has `state`, a `review_comment` event
 `path`, `line`, `review_id` and `in_reply_to` (the thread's root comment). `gh_ops.py` ops: `post`, `label`,
-`ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`.
+`ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`,
+`merged` `[post-v0: step 5(a)]` (`--issue`, `--pr`, `--released`, `--error`).
 `reply` answers one event once: `--issue`, `--event-id`, and the marker `<!-- dante:reply:<issue>:<event id> -->`.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
@@ -1090,7 +1181,7 @@ id, created_at, author, body, writer, command}]}`; a `review` event also has `st
 **CLAUDE.md dante block** (between `<!-- dante:begin -->` and `<!-- dante:end -->`, read from the default
 branch): the old-run-folders rule, `artifacts_dir:`, `prompt_paths:`, `stitch:` `[post-v0: step 8]`.
 
-**Caller contract** (5.6): triggers; `permissions`; inputs `caller_version`, `timeout_minutes`, `max_turns`,
+**Caller contract** (5.6): triggers (`pull_request: [closed]`, optional, `[post-v0: step 5(a)]`); `permissions`; inputs `caller_version`, `timeout_minutes`, `max_turns`,
 `max_runs_per_issue`, and `automerge`, `automerge_pipelines`, `automerge_deny`, `automerge_risk_terms`
 `[post-v0: step 7]`; secrets `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN`, `STITCH_API_KEY`
 `[post-v0: step 8]`; the setup composite path `.github/actions/dante-setup`.
@@ -1177,8 +1268,28 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
    after a sandbox canary (ci on the tag failed in a test that read `GITHUB_REF`, fixed in #9, not re-tagged);
    dante-ai's caller installed by `/dante:init` (#10); issue #11 planned, built, reviewed and merged as #12.
 5. **More pipelines:** `release`, `product`, `chore` (incl. the release tag job), slice dependencies, and
-   the canary repo + smoke checklist for dante-ai's own releases (`SP-22`–`SP-24`).
-   **Done when:** an eval case per pipeline passes; a dante-ai release is cut through the `release`
+   the canary repo + smoke checklist for dante-ai's own releases (`SP-22`–`SP-24`). Built in three parts, in
+   this order (user decision, rev 15):
+   (a) **release:** DEVOPS (`agents/devops.md`, `devops-release`, `release_facts.py`), the `release`
+   pipeline and REVIEWER's release mode, the `release-tag` and `merged` jobs (F1), `pull_request: [closed]`
+   in the caller template, `check_repo.py` `PIN_VERSION` / `CHANGELOG_VERSION` (C3), dante-ai's Releases rules
+   in `CLAUDE.md`, the `release` eval case; then `v0.2.0` by hand, the Dependabot bump (F7, `SP-15`), and
+   dante's first release of dante-ai;
+   (b) **chore:** CI/quality, dependency upgrade, audit (`devops-ci` audit mode, `health.md`, A10), A2/A3, C5;
+   (c) **product + splitting:** DEVOPS setup, sub-issues and "blocked by" (`SP-23`, D2).
+   **Done when (a):**
+   - the unit tests for `release_facts.py`, `dante_release.py`, `gh_ops.py merged`, `dante_resolve.py` on
+     `pull_request: closed`, and the new `check_repo.py` findings pass in `ci.yml`;
+   - the `release` eval case passes: a fixture with a tag and a `feat:` commit since ends at `in-review` with
+     the minor version in its version file, a CHANGELOG section, `release-notes.md`, `review.md`, no
+     `qa-report.md`, no tag, and DEVOPS inside its write limit;
+   - in the sandbox, with its caller pinned to the branch head: an issue asking for a release reaches a ready
+     release PR; after the human merge the tag and GitHub Release `v<ver>` exist at the merge commit, the issue
+     has one "done: merged" comment and no stage label; re-running the job creates nothing; a merged
+     non-release dante PR gets the comment and label cleanup only; `SP-22`, `SP-24`, `SP-39` have results;
+   - `v0.2.0` is tagged after a canary pass, Dependabot's bump of dante-ai's caller to it merges, and an issue
+     on dante-ai ("release dante-ai") reaches a release PR that the user merges, and the tag job tags it.
+   **Done when (all of step 5):** an eval case per pipeline passes; a dante-ai release is cut through the `release`
    pipeline after a canary pass; the first Dependabot bump of dante-ai's own caller after `v0.2.0` merges
    (SHA + version comment on a reusable workflow, `SP-15` confirmed in practice).
 6. **Self-improvement:** judge, weekly run, `dante-audit` improvement PR.
@@ -1227,6 +1338,7 @@ scratch run.
 | SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | |
 | SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
 | SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | |
+| SP-39 | A caller that grants no `actions: write` still runs every job of a `dante-run.yml` whose `release-tag` job asks for it (or every run fails at startup) | 5.6 Permissions, 5.11 Optional caller additions | leave the publish dispatch out; the notes list the command | 5(a) | |
 | SP-25 | A token for the separate gate job can `gh pr merge --auto --match-head-commit` | 5.6 Gate job | `GITHUB_TOKEN` with `pull-requests: write` (its merge push then doesn't trigger push workflows) | 7 | |
 | SP-26 | `--match-head-commit` holds at merge time, not only when arming; who the merge actor is | 5.12 | none in design: re-plan the gate | 7 | |
 | SP-27 | `gh pr merge --auto` on a branch with no requirements | 5.12 rule 5 | rule 5 already refuses | 7 | |
@@ -1266,9 +1378,9 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | A6 | follow-ups (deferred items, non-blocking `R-n`/`QA-n`) have no home after the merge | after dogfooding |
 | A8 | a PR closed unmerged while its issue is open leaves the issue stuck, with stale labels | build (step 3) |
 | A9 | the default branch moving after ready triggers nothing; strict up-to-date blocks armed auto-merge | step 7 |
-| A10 | a `chore` audit's end state (where `health.md` lives, does the issue close) | step 5 |
+| A10 | a `chore` audit's end state (where `health.md` lives, does the issue close) | step 5(b) |
 | A12 | `runs[]` usage can't be written by the run itself; timed-out runs aren't counted | build (step 3) |
-| F1 | a merged PR whose `Closes #n` closes the issue leaves the stage label (`dante:in-review`) on the closed issue: nothing runs on a closed issue | step 5 (`pull_request: closed` job) |
+| F1 | a merged PR whose `Closes #n` closes the issue leaves the stage label (`dante:in-review`) on the closed issue: nothing runs on a closed issue | step 5(a) (`merged` job, 5.6) |
 | F2 | a build past ~50 min stops at `timeout_minutes` (App token life, `SP-10`) and needs a human comment to continue | after dogfooding (split at the draft PR) |
 | F3 | live check a2 (a non-writer comment) has never run: no second account; covered by unit tests only | when a second account exists |
 | F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |
@@ -1278,10 +1390,10 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F8 | fixed (step 4): a review round writes a `pending` line per thread before DEV; Done (Actions) replies in any thread still `pending`; `reply` is idempotent per event, so the sweep never double-replies | — |
 | F9 | mitigated (step 4): every role agent says its hand-back message is the whole return block, never a placeholder (`check_repo.py` `AGENT_RESULT`); a placeholder still stops the run with `retry` | if seen again: the orchestrator reads the subagent's output file |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |
-| A14–A16 | release tag before main CI is green; images in replies; QA `Head:` vs QA's own test commits | build |
+| A14–A16 | release tag before main CI is green (step 5(a): accepted; the release PR's checks ran on its head, 5.6 Release tag job); images in replies; QA `Head:` vs QA's own test commits | build |
 | B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; monorepos; comment language | after dogfooding, as targets report them |
-| C3, C4 | `GITHUB_TOKEN` tags skip `ci.yml`'s tag check; the marketplace pin points at a tag that exists only after the tag job; the tagged tree may differ from the canary's | step 5 |
-| C5 | no check that a caller-contract change bumps `caller_version` and is marked breaking | step 5 |
+| C3, C4 | `GITHUB_TOKEN` tags skip `ci.yml`'s tag check; the marketplace pin points at a tag that exists only after the tag job; the tagged tree may differ from the canary's | step 5(a): C3 by `PIN_VERSION` / `CHANGELOG_VERSION` on every run (5.11); C4 accepted (seconds; the `merged` comment gives the manual command); the tree differs only if the PR was behind the default branch |
+| C5 | no check that a caller-contract change bumps `caller_version` and is marked breaking | step 5(b) |
 | C7–C8, C10 | where SA records dante-ai decisions (the rev tables); `evals.yml` runs on draft pushes; CLAUDE.md "design only" goes stale | build |
 | D1 | evals run in local mode only, so Actions routing (routing table, cursor, approve ordering, trust) is covered only by the canary | after step 4 |
 | D2 | spike: "blocked by" (issue dependencies) and sub-issues APIs with the App token | step 5 |
