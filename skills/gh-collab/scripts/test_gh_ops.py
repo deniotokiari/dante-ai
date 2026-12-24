@@ -161,6 +161,48 @@ class Labels(unittest.TestCase):
         self.assertTrue(w[1][2]["body"].endswith("<!-- dante:cleanup:5 -->"))
 
 
+class Merged(unittest.TestCase):
+    def routes(self, comments, labels=("dante", "dante:in-review")):
+        return {("GET", f"repos/{R}/issues/5/labels"): [{"name": n} for n in labels],
+                ("GET", f"repos/{R}/issues/5/comments"): comments}
+
+    def own(self, body, login="claude[bot]"):
+        return {"id": 1, "user": {"login": login}, "body": body}
+
+    def test_merged_posts_and_clears_labels(self):
+        gh = FakeGh(self.routes([]))
+        self.assertTrue(g.merged(gh, R, 5, 9, "")["posted"])
+        w = gh.writes()
+        self.assertEqual(w[0], ("DELETE", f"repos/{R}/issues/5/labels/dante%3Ain-review", None))
+        self.assertEqual(w[1][:2], ("POST", f"repos/{R}/issues/5/comments"))
+        self.assertEqual(w[1][2]["body"], "done: merged in #9.\n\n<!-- dante:merged:5 -->")
+        self.assertEqual(len(w), 2)
+
+    def test_merged_includes_note(self):
+        gh = FakeGh(self.routes([]))
+        g.merged(gh, R, 5, 9, "released v0.2.0: https://x/r\n")
+        body = gh.writes()[1][2]["body"]
+        self.assertTrue(body.startswith("done: merged in #9.\n\nreleased v0.2.0: https://x/r\n"))
+
+    def test_merged_idempotent_own_merged_comment(self):
+        gh = FakeGh(self.routes([self.own("done: merged in #9.\n\n<!-- dante:merged:5 -->",
+                                          "github-actions[bot]")]))
+        self.assertFalse(g.merged(gh, R, 5, 9, "")["posted"])
+        self.assertEqual([m for m, _, _ in gh.writes()], ["DELETE"])
+
+    def test_merged_skips_after_status_comment(self):
+        gh = FakeGh(self.routes([self.own("done: merged in #9\n\n<!-- dante:status:5 -->")]))
+        self.assertFalse(g.merged(gh, R, 5, 9, "")["posted"])
+
+    def test_merged_other_pr_still_posts(self):
+        gh = FakeGh(self.routes([self.own("done: merged in #8.\n\n<!-- dante:merged:5 -->")]))
+        self.assertTrue(g.merged(gh, R, 5, 9, "")["posted"])
+
+    def test_merged_ignores_spoofed_comment(self):
+        gh = FakeGh(self.routes([self.own("done: merged in #9.\n\n<!-- dante:merged:5 -->", "mallory")]))
+        self.assertTrue(g.merged(gh, R, 5, 9, "")["posted"])
+
+
 def pr(number, ref, draft=True):
     return {"number": number, "head": {"ref": ref}, "html_url": f"https://x/pull/{number}", "node_id": f"N{number}",
             "draft": draft, "state": "open", "merged_at": None}
@@ -257,6 +299,21 @@ class Pulls(unittest.TestCase):
 
 
 class Cli(unittest.TestCase):
+    def test_merged_cli(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            note = Path(d) / "note.md"
+            note.write_text("released v0.2.0: https://x/r\n")
+            gh = FakeGh({("GET", f"repos/{R}/issues/5/labels"): [{"name": "dante:in-review"}],
+                         ("GET", f"repos/{R}/issues/5/comments"): []})
+            env = {k: v for k, v in os.environ.items() if k != "DANTE_ID"}
+            env["GITHUB_ACTIONS"] = "true"
+            with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out:
+                rc = g.main(["merged", "--repo", R, "--issue", "5", "--pr", "9", "--note-file", str(note)], run_gh=gh)
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.getvalue().strip(), "posted")
+            self.assertIn("released v0.2.0", gh.writes()[-1][2]["body"])
+
     def test_refuses_outside_actions(self):
         with tempfile.TemporaryDirectory() as d:
             body = Path(d) / "b.md"

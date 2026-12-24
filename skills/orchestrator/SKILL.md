@@ -89,7 +89,8 @@ branch, and `origin` always exists.
   - `null`: plain text (an approve with any other text on it is plain text, so feedback).
 - **PR state first.** Before anything else in Step 1's step 7, run `gh-collab` `pr-state` (never `gh pr list`:
   it also matches fork branches). It prints `<state> <number>`:
-  - `merged` → unless a `status` comment saying "done: merged in #<pr>" exists, `post --kind status` with
+  - `merged` → unless a `status` or `merged` comment saying "done: merged in #<pr>" exists (the `merged` job
+    posts one after the merge), `post --kind status` with
     "done: merged in #<pr>"; `label --stage none`; end the run. No commit, no push, and **no** final label
     rewrite from `status.md`.
   - `closed` → end the run without any write, the final label rewrite included (a reopen and a new branch
