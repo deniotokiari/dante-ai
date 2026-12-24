@@ -1,0 +1,9 @@
+# dante-setup (design 5.8): filled by /dante:init from your CI (CI-copy rule); dante runs it before each run,
+# after checking out the default branch. Edit freely: install the runtime and dependencies your tests need.
+name: dante-setup
+description: Project setup for dante runs (runtime, dependencies, caches).
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: "true"

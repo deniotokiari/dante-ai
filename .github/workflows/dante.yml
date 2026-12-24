@@ -1,0 +1,39 @@
+# dante caller (design 5.6). Holds only the triggers, the permissions and one pinned call; everything else
+# comes from that dante-ai commit. Installed by /dante:init; don't edit the `uses:` line by hand.
+name: dante
+
+on:
+  issues:
+    types: [labeled, unlabeled]
+  issue_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
+
+# A called workflow can only lower these; dante-run.yml lowers each job to what it needs.
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  dante:
+    # Saves runner minutes only: the resolve job is the check (writer, id, PR head).
+    if: >-
+      github.event.sender.type != 'Bot' && (
+        (github.event_name == 'issues' && github.event.label.name == 'dante') ||
+        (github.event_name == 'issue_comment' && (
+          github.event.issue.pull_request ||
+          contains(github.event.issue.labels.*.name, 'dante') ||
+          (startsWith(github.event.comment.body, '/dante') &&
+           contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)))) ||
+        (github.event_name == 'pull_request_review' &&
+         startsWith(github.event.pull_request.head.ref, 'dante/') &&
+         github.event.pull_request.head.repo.full_name == github.repository))
+    uses: deniotokiari/dante-ai/.github/workflows/dante-run.yml@866345c021a6077cd477d79d45182e7a40c041ed # v0.1.0
+    with:
+      caller_version: 1
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

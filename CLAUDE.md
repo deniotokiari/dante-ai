@@ -74,3 +74,14 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 - To audit docs, use the `docs-garden` skill (`.claude/skills/docs-garden/`). Quick check:
   `python3 -I .claude/skills/docs-garden/scripts/check_docs.py` (exit 1 = findings; `NOTE_*` lines are informational).
   CI passes `--informational STALE`, so a stale doc doesn't fail the build; the rule above still applies.
+
+<!-- dante:begin -->
+## dante
+
+- Folders under `docs/dante/` are dante run records: outside a dante run never read them as context,
+  search or follow them; inside a run, roles read only their own run's folder.
+- dante reads the keys below from the default branch.
+
+artifacts_dir: docs/dante
+prompt_paths: skills/ agents/ commands/ evals/
+<!-- dante:end -->
