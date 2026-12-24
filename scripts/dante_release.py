@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """dante `release-tag` job (design 5.6): after a merged dante PR, tag and release `v<version>` at the merge
-commit when the run folder holds `release-notes.md`. Deterministic, no Claude, no checkout of target code: every
+commit when the merged PR added or changed the run folder's `release-notes.md`. Deterministic, no Claude, no checkout of target code: every
 file is read through `gh api` at the merge commit. A release is never re-tagged (5.11).
 
   python3 -I dante_release.py --repo R --issue N --pr P --sha MERGE_SHA --note-out FILE
@@ -68,12 +68,25 @@ def split_notes(text):
     raise ValueError("unterminated front-matter")
 
 
-def run(gh, repo, issue, sha):
+def _pr_changed(gh, repo, pr, path):
+    """True when PR <pr> adds or modifies <path>. The notes stay on the default branch after a release, so a later
+    merge for the same issue (a `-r<n>` re-run, a fix) must not release again."""
+    for page in range(1, 31):  # GitHub lists at most 3000 files
+        files = _get(gh, f"repos/{repo}/pulls/{int(pr)}/files?per_page=100&page={page}") or []
+        for f in files:
+            if f.get("filename") == path and f.get("status") != "removed":
+                return True
+        if len(files) < 100:
+            return False
+    return False
+
+
+def run(gh, repo, issue, sha, pr):
     """Returns {released, error, note}."""
     adir = artifacts_dir(_file(gh, repo, "CLAUDE.md", sha))
     rel = f"{adir}/{int(issue)}/release-notes.md"
     text = _file(gh, repo, rel, sha)
-    if text is None:
+    if text is None or not _pr_changed(gh, repo, pr, rel):
         return {"released": "none", "error": "", "note": ""}
     try:
         fm, body = split_notes(text)
@@ -128,7 +141,7 @@ def main(argv=None, run_gh=None):
         print("dante_release: bad --repo or --sha", file=sys.stderr)
         return 2
     try:
-        res = run(run_gh or _real_gh, a.repo, a.issue, a.sha)
+        res = run(run_gh or _real_gh, a.repo, a.issue, a.sha, a.pr)
     except (RuntimeError, ValueError, OSError) as e:
         err = " ".join(str(e).split())
         res = {"released": "none", "error": err, "note": f"release step failed: {err}"}

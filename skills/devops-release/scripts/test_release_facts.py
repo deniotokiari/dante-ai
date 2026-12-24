@@ -123,6 +123,18 @@ class ReleaseFacts(unittest.TestCase):
         self.assertTrue(facts(r)["tag_exists"])
         self.assertFalse(facts(r, "0.2.0")["tag_exists"])
 
+    def test_dante_run_commits_ignored(self):
+        r = Repo().commit("init").tag("v0.1.0").commit("Add farewell")
+        r.commit("dante(11): qa round 1\n\nDante-Run: 11")
+        r.commit("dante(local-x): plan\n\nDante-Run: local-x")
+        f = facts(r)
+        self.assertEqual([c["subject"] for c in f["commits"]], ["Add farewell"])
+        self.assertEqual(f["level"], "unknown")
+
+    def test_only_dante_commits_is_nothing_to_release(self):
+        r = Repo().commit("feat: a").tag("v0.1.0").commit("dante(12): plan\n\nDante-Run: 12")
+        self.assertTrue(facts(r)["nothing_to_release"])
+
     def test_not_a_repo_exit_2(self):
         p = subprocess.run([sys.executable, "-I", str(SCRIPT), "--root", tempfile.mkdtemp()],
                            capture_output=True, text=True)

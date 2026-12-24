@@ -4,7 +4,7 @@
   python3 -I release_facts.py [--root DIR] [--version X.Y.Z]
 
 Prints JSON: last_tag (greatest `v<x.y.z>` without a pre-release part reachable from HEAD, or null), first,
-commits since it (sha, subject, body; merges excluded), level from Conventional Commits (major|minor|patch|
+commits since it (sha, subject, body; merges and dante's own `Dante-Run:` commits excluded), level from Conventional Commits (major|minor|patch|
 unknown; null with no commits), proposed next version, the named version (or named_error), tag_exists for the
 named or proposed version, nothing_to_release. Exit 0; 2 when --root is not a git repository.
 """
@@ -22,6 +22,7 @@ CC = re.compile(r"^[a-z]+(\([^)]*\))?(!)?: \S")
 FEAT = re.compile(r"^feat(\([^)]*\))?!?: ")
 BREAKING = re.compile(r"^BREAKING[ -]CHANGE: ", re.M)
 SEP = "\x1e"
+DANTE_RUN = re.compile(r"^Dante-Run: \S+$", re.M)  # dante's own run commits (design 5.13): not release content
 
 
 def parse(version):
@@ -91,6 +92,8 @@ def facts(root, named=None):
             if not chunk:
                 continue
             lines = chunk.split("\n")
+            if DANTE_RUN.search("\n".join(lines[1:])):
+                continue
             commits.append({"sha": lines[0], "subject": lines[1] if len(lines) > 1 else "",
                             "body": "\n".join(lines[2:]).strip()})
         commits.reverse()

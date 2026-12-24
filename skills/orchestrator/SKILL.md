@@ -137,12 +137,14 @@ branch, and `origin` always exists.
      `## Deviations`, add one line per thread of the round's `review_comment` events:
      `- review: review_comment <in_reply_to>: pending <event ids, comma-separated>`. Commit
      (`dante(<n>): review round`, with the cursor from step 4 above), push, `label --stage building`.
-  2. Dispatch `dante:dev` (it uses `dev-review-fixes`; for `release`, `dante:devops`) with the change events as its findings, one line each:
+  2. Dispatch `dante:dev` (it uses `dev-review-fixes`; for `release`, **DEVOPS dispatch** instead, subject
+     `dante(<n>): devops review fixes`) with the change events as its findings, one line each:
      a `review_comment` as `<in_reply_to>: <path>:<line>: <body>`, any other as `<kind> <id>: <body>`. Bodies
      come from the redacted reply files.
   3. Read its result (Role results; an `escalate` is handled as there). On `done`, push, then **reply right
      away**: for each thread, `reply --issue <n> --event-id <newest event id of that thread> --comment-id
-     <in_reply_to>` with DEV's `replies:` entry for that thread (`fixed in <sha>` or the reason); one reply per
+     <in_reply_to>` with the role's `replies:` entry for that thread (`fixed in <sha>` with the sha of the
+     commit you pushed, or the reason; never "fixed" when nothing was committed); one reply per
      thread, even when a thread had several comments. Then rewrite its `pending` line to
      `- review: review_comment <in_reply_to>: <outcome>`. Record the other change events' outcomes under
      `## Deviations` as "review: <kind> <id>: <outcome>", so a later run can still report them.
@@ -363,21 +365,34 @@ Tasks come from `<dir>tasks.md` if it exists, else `plan.md` `## Tasks`. Skip ta
 `dropped: <reason>`. For each other unticked task, in order:
 - `owner: dev` → dispatch the `dante:dev` subagent (Agent tool) with: run id, `<dir>`, the default branch,
   the task ID, and the artifact paths (`project.md`, `plan.md`, `intake.md`, plus `requirements.md`/`tasks.md` if present).
-- `owner: devops` → dispatch the `dante:devops` subagent with: run id, `<dir>`, the default branch, the task
-  ID, the approved version from `plan.md`, and the artifact paths. DEVOPS never commits. Read its result
-  (below). On `done`: **write-limit check:** every path in `git status --porcelain` must be in its
-  `artifacts` list and none under `.github/` (in Actions mode; locally `.github/` is allowed when listed);
-  revert any other path (`git checkout -- <path>` if tracked, else delete it), add the Deviations line
-  `write-limit: devops wrote <paths>, reverted` and handle it as `failed`. Then tick the task in `plan.md`,
-  add each `human-check:` item as a Deviations line `human-check: <item>` (once), add `devops` to
-  `roles_done` (once), and commit everything with subject `dante(<id>): devops` and the trailer; push if
-  `origin` exists; open the **Draft PR** in Actions mode (title: the project's convention, else
-  `chore(release): v<v>`); take the next task.
+- `owner: devops` → **DEVOPS dispatch** (below) with the task ID and the approved version from `plan.md`,
+  subject `dante(<id>): devops`. On success, tick the task in `plan.md` and commit that tick in the same commit;
+  open the **Draft PR** in Actions mode (title: the project's convention, else `chore(release): v<v>`); take
+  the next task.
 - Then read DEV's result (below). On `done`: check that the task is ticked, add `dev` to `roles_done` (once),
   commit any status change, push if `origin` exists, open the **Draft PR** in Actions mode (Actions mode
   section), and take the next task.
 
 When every task is ticked, go to **QA** (`release`: go to **Review**; it has no QA).
+
+### DEVOPS dispatch
+
+DEVOPS never commits; you check its files and commit them. Used by Walk tasks, Review step 4 and the human
+review round, each giving the findings (if any) and the commit subject.
+1. Commit any pending `status.md` (or cursor) change first, then note `<before>` = `git rev-parse HEAD`.
+2. Dispatch the `dante:devops` subagent with: run id, `<dir>`, the default branch, the approved version from
+   `plan.md`, the artifact paths, and the task ID or the findings.
+3. **HEAD check:** if HEAD moved (DEVOPS committed, which it must never do), `git reset --hard <before>`, add
+   the Deviations line `write-limit: devops committed, reset to <before>`, and handle it as `failed`.
+4. Read its result (Role results). Only on `done`:
+5. **Write-limit check:** the allowed paths are the `files:` of the release task line in `plan.md`, plus the
+   files the project's release rules name (DEVOPS lists them in `artifacts`; none under `.github/` in Actions
+   mode). Every path in `git status --porcelain` must be allowed; otherwise revert each other path
+   (`git checkout -- <path>` if tracked, else delete it), add the Deviations line
+   `write-limit: devops wrote <paths>, reverted`, and handle it as `failed` (nothing below runs).
+6. Otherwise add each new `human-check:` item as a Deviations line `human-check: <item>` (once), add `devops` to
+   `roles_done` (once), commit everything with the given subject and the trailer, and push if `origin` exists.
+   With no change at all, commit nothing and say so in the summary.
 
 ### Role results
 
@@ -388,7 +403,8 @@ block → treat it as `failed` ("no result block").
   the batch ("answer with `/dante:run <id> \"<answers>\"`"), commit, end the run. The answer later resumes that role.
 - `escalate`, **material** (changes an ADR, a dependency, data or API shape, or an `AC-n`) → re-open the plan
   gate: add the reason to `plan.md` (Assumptions, "escalated by <role>: …"). **feature:** re-run `sa` with the
-  escalation (and `ba` first if it changes an `AC-n`); **quick-fix:** revise `plan.md` yourself. Then Plan gate.
+  escalation (and `ba` first if it changes an `AC-n`); **quick-fix:** revise `plan.md` yourself; **release:** revise `plan.md` yourself, re-running the release facts
+  (with `--version` when the version changes). Then Plan gate.
 - Any other `escalate`, `failed`, no result block, or a QA `Verdict: BLOCKED` → **stop with options**
   `retry | re-plan | stop` (below).
 
@@ -451,9 +467,8 @@ REVIEWER runs only after a QA `PASS` that is not stale (`release`: after DEVOPS,
    subject `dante(<id>): reviewer round <n>` and the trailer; push if `origin` exists.
 4. `FAIL` with `review_round < 2` → dispatch `dante:dev` with the blocking `R-n` list (it uses
    `dev-review-fixes`) and read its result. DEV's fixes make QA stale: go to **QA**, which runs again and then
-   comes back here (staleness drives the order). `release`: dispatch `dante:devops` with the blocking `R-n`
-   instead, handle its result as in Walk tasks (write-limit check, commit `dante(<id>): devops fixes`), then
-   Review again.
+   comes back here (staleness drives the order). `release`: **DEVOPS dispatch** with the blocking `R-n`
+   instead (subject `dante(<id>): devops fixes`), then Review again.
 5. `FAIL` with `review_round >= 2` → add the Deviations line `review cap: open R-<n>, …` and go to **Done (local)**
    anyway; the open blocking `R-n` are listed in the final post for the human.
 6. `PASS` → **Done (local)**.

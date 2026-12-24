@@ -212,6 +212,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      pull-requests: read # the PR's file list: only a PR that changed release-notes.md releases
     outputs:
       released: ${{ steps.release.outputs.released }}
       error: ${{ steps.release.outputs.error }}

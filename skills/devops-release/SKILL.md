@@ -46,8 +46,12 @@ tag and the GitHub Release) is a shell job after the human merge; you never tag,
 
 ## Fixing review findings
 
-Given blocking `R-n` from `review.md`: fix each inside the write limit, then return `done` with
-`replies: ["R-n: fixed" | "R-n: <reason it stands>"]`. A finding that needs another version → `escalate`.
+Given findings, fix each inside the write limit, then return `done` with one `replies:` entry per finding:
+- blocking `R-n` from `review.md`: `"R-n: fixed"` or `"R-n: <reason it stands>"`;
+- human review comments, given as `<in_reply_to>: <path>:<line>: <body>` (or `<kind> <id>: <body>`):
+  `"<in_reply_to or id>: fixed"` or `"<in_reply_to or id>: <reason>"`. A comment that asks for a change outside
+  the write limit (code, tests, `.github/**`) is never made here: reply that it needs its own issue.
+A finding that needs another version → `escalate`. Never commit: the orchestrator commits and names the sha.
 
 ## Write limit
 

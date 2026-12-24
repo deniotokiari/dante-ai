@@ -39,8 +39,9 @@ Write `<dir>review.md` from `templates/review.md` (this skill's directory), **ov
 When the orchestrator says "mode: release" (the `release` pipeline, design 5.3), there is no `qa-report.md`.
 Inputs add the release facts JSON it passes. In step 2, the **Scope**, **Design fit** and **Tests** items are
 replaced by these (Security, Correctness, Maintainability and the text rule stay):
-- **Release scope:** every changed path is a version file, `CHANGELOG.md`, a file the project's release rules
-  name, or `<dir>release-notes.md`; any other change (code, tests, `.github/**`) is blocking.
+- **Release scope:** every changed path outside `<dir>` is a version file, `CHANGELOG.md` or a file the
+  project's release rules name, and `<dir>release-notes.md` exists; any other change outside `<dir>` (code,
+  tests, `.github/**`) is blocking. The run's own files under `<dir>` are never a finding.
 - **Version:** the version in `plan.md`, set in every version file the rules name (or the ecosystem's one).
 - **CHANGELOG:** a `## [<version>] - <date>` section whose entries match the commits since the last tag
   (nothing a user would notice is missing, nothing is invented); an `[Unreleased]` section stays above it.

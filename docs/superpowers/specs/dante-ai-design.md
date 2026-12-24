@@ -452,7 +452,7 @@ files, CHANGELOG and release notes. **Never publishes or deploys** (user decisio
 **Releases** `[post-v0: step 5(a)]`:
 - **Facts are computed, not judged:** `skills/devops-release/scripts/release_facts.py` (stdlib, read-only git)
   prints JSON: the last SemVer tag `v<x.y.z>` reachable from `HEAD` (none → `first: true`), the commit subjects
-  and bodies since it, the Conventional Commits level (`BREAKING CHANGE:` footer or `type!:` → major, but minor
+  and bodies since it (dante's own commits, those with a `Dante-Run:` line, left out), the Conventional Commits level (`BREAKING CHANGE:` footer or `type!:` → major, but minor
   while the version is `0.x`; any `feat` → minor; else patch; no commit in CC form → `unknown`), the proposed
   next version, and whether `v<proposed>` already exists. The orchestrator runs it for `plan.md`; DEVOPS runs it
   again in phase 1 and returns `escalate` if the result changed since the plan.
@@ -813,7 +813,9 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
 - **Release tag job** `[post-v0: step 5(a)]` (plain shell, no Claude, `GITHUB_TOKEN`): its own fetch of the
   pinned dante-ai commit, then `python3 -I <plugin>/scripts/dante_release.py`. It never checks out or runs
   target code: it reads, through `gh api` at `merge_commit_sha`, the `artifacts_dir` from `CLAUDE.md` and
-  `<dir>/<id>/release-notes.md`. No notes file → `released: none` and the job ends (most merges). Otherwise it
+  `<dir>/<id>/release-notes.md`. No notes file, or a PR that didn't add or change it (`pulls/<n>/files`: the
+  notes stay on the default branch, so a later merge for the same issue never releases again) →
+  `released: none` and the job ends (most merges). Otherwise it
   validates `version:` (SemVer) and `publish_workflow:` (a bare `*.yml`/`*.yaml` name), then:
   - `gh release view v<ver>` exists and its tag is at the merge commit → nothing to do (re-runs are safe);
   - it exists at another commit → error "v<ver> already exists at <sha>; a release is never re-tagged (5.11)";
@@ -825,7 +827,8 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
     fail at startup (`SP-39`), the job doesn't dispatch in 5(a): the key stays in the contract, and the
     `merged` comment gives the exact `gh workflow run <file> --ref v<ver>` command for a human. Dispatching
     from the job then waits for a `caller_version` bump that is made for another reason.
-  Outputs `released` (url or `none`) and `error` for the `merged` job. Release PRs are always merged by a human (5.12).
+  Outputs `released` (url or `none`), `error` and `note` (the lines the `merged` comment adds) for the `merged`
+  job. Permissions: `contents: write`, `pull-requests: read`. Release PRs are always merged by a human (5.12).
   The tag lands on the merge commit, whose tree is the release PR's head only if the PR was up to date with
   the default branch; the release PR's checks ran on its head (A14, C4: accepted, 5.11).
 - **Permissions block:** `contents: write`, `issues: write`, `pull-requests: write`, `id-token: write`,
@@ -1174,7 +1177,7 @@ Hidden marker `<!-- dante:<kind>:<id> -->` as the last line of dante's own comme
 id, created_at, author, body, writer, command}]}`; a `review` event also has `state`, a `review_comment` event
 `path`, `line`, `review_id` and `in_reply_to` (the thread's root comment). `gh_ops.py` ops: `post`, `label`,
 `ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`,
-`merged` `[post-v0: step 5(a)]` (`--issue`, `--pr`, `--released`, `--error`).
+`merged` `[post-v0: step 5(a)]` (`--issue`, `--pr`, `--note-file`: the `release-tag` job's note).
 `reply` answers one event once: `--issue`, `--event-id`, and the marker `<!-- dante:reply:<issue>:<event id> -->`.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
