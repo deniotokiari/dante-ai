@@ -37,6 +37,7 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   - `python3 -I scripts/check_repo.py`
   - `python3 -I -m unittest discover -s scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s skills/gh-collab/scripts -p 'test_*.py'`
+  - `python3 -I -m unittest discover -s skills/devops-release/scripts -p 'test_*.py'`
   - `bash .claude/skills/docs-garden/tests/test_check.sh`: must end with PASS (the finding lines before it
     come from test fixtures and are expected).
   - `python3 -I .claude/skills/docs-garden/scripts/check_docs.py --informational STALE`
