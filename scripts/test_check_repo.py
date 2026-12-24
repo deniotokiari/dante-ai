@@ -1,11 +1,13 @@
 """Tests for check_repo.py. Run: python3 -I -m unittest discover -s scripts -p 'test_*.py'"""
 import contextlib
 import io
+import os
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_repo import check, main, parse_frontmatter  # noqa: E402
@@ -127,7 +129,9 @@ class CheckRepoTest(unittest.TestCase):
         self.assertIsNone(parse_frontmatter("---\na: b\n"))
 
     def test_main_exit_codes(self):
-        with contextlib.redirect_stdout(io.StringIO()) as buf:
+        # On a tag, ci.yml sets GITHUB_REF=refs/tags/…, which main() reads; these fixtures are not pinned to it.
+        with mock.patch.dict(os.environ, {"GITHUB_REF": "refs/heads/main"}), \
+                contextlib.redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(main(["--root", str(make_repo({}))]), 0)
             self.assertEqual(main(["--root", str(make_repo({"agents/dev.md": "x"}))]), 1)
         self.assertIn("NO_FRONTMATTER", buf.getvalue())
