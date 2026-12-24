@@ -45,12 +45,22 @@ def comment_event(body, **kw):
     return {"action": "created", "comment": {"body": body}, "issue": issue(**kw), "sender": sender()}
 
 
+SHA = "a" * 40
+
+
+def closed_event(ref="dante/7", repo=REPO, merged=True, sha=SHA):
+    return {"action": "closed", "number": 30,
+            "pull_request": {"number": 30, "state": "closed", "merged": merged, "merge_commit_sha": sha,
+                             "head": {"ref": ref, "repo": {"full_name": repo}}},
+            "sender": sender()}
+
+
 def decide(name, event, is_writer=writer, pr_head=no_pr):
     return r.decide(name, event, REPO, is_writer, pr_head)
 
 
-def res(run, id="", cleanup=False, reason=None):
-    d = {"run": run, "id": id, "cleanup": cleanup}
+def res(run, id="", cleanup=False, reason=None, merged=False, pr="", merge_sha=""):
+    d = {"run": run, "id": id, "cleanup": cleanup, "merged": merged, "pr": pr, "merge_sha": merge_sha}
     if reason is not None:
         d["reason"] = reason
     return d
@@ -168,6 +178,41 @@ class Decide(unittest.TestCase):
     def test_review_changes_requested_runs(self):
         self.check(decide("pull_request_review", self.review_event("changes_requested", "")), res(True, "7"))
 
+    def test_pr_closed_merged_by_writer(self):
+        self.check(decide("pull_request", closed_event()), res(False, "7", merged=True, pr="30", merge_sha=SHA))
+
+    def test_pr_closed_merged_rerun_head(self):
+        self.check(decide("pull_request", closed_event(ref="dante/12-r2")),
+                   res(False, "12", merged=True, pr="30", merge_sha=SHA))
+
+    def test_pr_closed_unmerged(self):
+        self.check(decide("pull_request", closed_event(merged=False)), res(False))
+
+    def test_pr_closed_merged_non_writer(self):
+        self.check(decide("pull_request", closed_event(), is_writer=non_writer), res(False, reason="not a writer"))
+
+    def test_pr_closed_merged_writer_check_error(self):
+        self.check(decide("pull_request", closed_event(), is_writer=boom), res(False, reason="not a writer"))
+
+    def test_pr_closed_fork_head(self):
+        self.check(decide("pull_request", closed_event(repo="evil/target")), res(False))
+
+    def test_pr_closed_local_head(self):
+        self.check(decide("pull_request", closed_event(ref="dante/local-fix")), res(False))
+
+    def test_pr_closed_bad_merge_sha(self):
+        self.check(decide("pull_request", closed_event(sha="abc; rm -rf")), res(False))
+
+    def test_pr_other_action(self):
+        e = closed_event()
+        e["action"] = "opened"
+        self.check(decide("pull_request", e), res(False))
+
+    def test_pr_closed_bot_sender(self):
+        e = closed_event()
+        e["sender"] = sender("dependabot[bot]", "Bot")
+        self.check(decide("pull_request", e), res(False, reason="bot sender"))
+
     def test_unknown_event(self):
         self.check(decide("push", {"sender": sender()}), res(False))
 
@@ -190,7 +235,27 @@ class Cli(unittest.TestCase):
             p = subprocess.run([sys.executable, "-I", str(HERE / "dante_resolve.py")], env=env,
                                capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertEqual(out.read_text().splitlines(), ["run=true", "id=12", "cleanup=false"])
+            self.assertEqual(out.read_text().splitlines(),
+                             ["run=true", "id=12", "cleanup=false", "merged=false", "pr=", "merge_sha="])
+
+    def test_cli_writes_merged_outputs(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            ev = d / "event.json"
+            ev.write_text(json.dumps(closed_event()))
+            stub = d / "bin"
+            stub.mkdir()
+            gh = stub / "gh"
+            gh.write_text("#!/bin/sh\necho write\n")
+            gh.chmod(0o755)
+            out = d / "out"
+            env = dict(os.environ, PATH=f"{stub}:{os.environ['PATH']}", GITHUB_EVENT_NAME="pull_request",
+                       GITHUB_EVENT_PATH=str(ev), GITHUB_REPOSITORY=REPO, GITHUB_OUTPUT=str(out))
+            p = subprocess.run([sys.executable, "-I", str(HERE / "dante_resolve.py")], env=env,
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(out.read_text().splitlines(),
+                             ["run=false", "id=7", "cleanup=false", "merged=true", "pr=30", f"merge_sha={SHA}"])
 
     def test_cli_malformed_event(self):
         with tempfile.TemporaryDirectory() as d:
