@@ -7,7 +7,11 @@
   "plugins": [
     {
       "name": "dante",
-      "source": "./",
+      "source": {
+        "source": "github",
+        "repo": "deniotokiari/dante-ai",
+        "ref": "v0.1.0"
+      },
       "description": "Software-development lifecycle through roles, with human plan and PR gates."
     }
   ]
