@@ -132,7 +132,7 @@ def merge_dependabot(text, template, renovate):
     end = next((i for i in range(start + 1, len(lines)) if lines[i] and not lines[i][0].isspace()
                 and not lines[i].startswith("#")), len(lines))
     ins = end
-    while ins > start + 1 and not lines[ins - 1].strip():
+    while ins > start + 1 and (not lines[ins - 1].strip() or lines[ins - 1].startswith("#")):
         ins -= 1
     if ins == len(lines) and lines and lines[-1] == "":
         ins -= 1

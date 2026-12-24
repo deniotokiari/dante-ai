@@ -110,6 +110,30 @@ class Dependabot(unittest.TestCase):
         self.assertIn("\n    - package-ecosystem: github-actions\n      directory: /\n", new)
         self.assertIn("\n        - dependency-name: deniotokiari/dante-ai\n", new)
 
+    def test_dependabot_comment_before_next_key(self):
+        head = ("version: 2\nupdates:\n  - package-ecosystem: pip\n    directory: /\n"
+                "    schedule:\n      interval: weekly\n")
+        tail = "# registries used by the pip entry\nregistries:\n  npm:\n    type: npm-registry\n"
+        new, outcome = di.merge_dependabot(head + tail, DEPENDABOT, False)
+        self.assertEqual(outcome, "added")
+        self.assertTrue(new.startswith(head + "  - package-ecosystem: github-actions\n"))
+        self.assertTrue(new.endswith("\n" + tail))
+        self.assertEqual(new.count("# registries used by the pip entry"), 1)
+
+    def test_dependabot_comment_between_items(self):
+        text = ("version: 2\nupdates:\n  - package-ecosystem: pip\n    directory: /\n"
+                "# second\n  - package-ecosystem: npm\n    directory: /\n")
+        new, outcome = di.merge_dependabot(text, DEPENDABOT, False)
+        self.assertEqual(outcome, "added")
+        self.assertTrue(new.startswith(text + "  - package-ecosystem: github-actions\n"))
+
+    def test_dependabot_comment_at_eof(self):
+        head = "version: 2\nupdates:\n  - package-ecosystem: pip\n    directory: /\n"
+        new, outcome = di.merge_dependabot(head + "# end\n", DEPENDABOT, False)
+        self.assertEqual(outcome, "added")
+        self.assertTrue(new.startswith(head + "  - package-ecosystem: github-actions\n"))
+        self.assertTrue(new.endswith("\n# end\n"))
+
     def test_dependabot_added_at_eof_without_newline(self):
         text = "version: 2\nupdates:\n  - package-ecosystem: pip\n    directory: /"
         new, outcome = di.merge_dependabot(text, DEPENDABOT, False)

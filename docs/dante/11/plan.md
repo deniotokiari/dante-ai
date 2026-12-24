@@ -29,7 +29,7 @@
 
 ## Tasks
 
-- [ ] T-1 Fix end-of-list detection in merge_dependabot and add tests | owner: dev | files: scripts/dante_init.py, scripts/test_dante_init.py | tests: scripts/test_dante_init.py | covers: AC-1, AC-2, AC-3 | done when: `python3 -I -m unittest discover -s scripts -p 'test_*.py'` passes with the three new cases
+- [x] T-1 Fix end-of-list detection in merge_dependabot and add tests | owner: dev | files: scripts/dante_init.py, scripts/test_dante_init.py | tests: scripts/test_dante_init.py | covers: AC-1, AC-2, AC-3 | done when: `python3 -I -m unittest discover -s scripts -p 'test_*.py'` passes with the three new cases
 
 ## Redactions and hidden text
 
