@@ -5,7 +5,7 @@ reason: one function in one script, 3 acceptance criteria, no new dependency or 
 stage: building
 roles_done: []
 skipped: [po, ba, uiux, sa: quick-fix]
-pr:
+pr: 12
 qa_round: 0
 review_round: 0
 last_handled_at: 2026-12-24T09:30:12Z 8028220676
