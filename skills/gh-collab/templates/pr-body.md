@@ -13,11 +13,11 @@ Closes #<n>
 
 ## Acceptance criteria
 
-- AC-1: <PASS | FAIL | pending> — <one line>
+- AC-1: <PASS | FAIL | pending> — <one line> (from qa-report.md; `release`: from review.md)
 
 ## Human check
 
-<human-check items from qa-report.md, or "none">
+<human-check items from qa-report.md (`release`: the `human-check:` Deviations lines from DEVOPS), or "none">
 
 ## Deviations
 
