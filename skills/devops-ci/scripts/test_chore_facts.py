@@ -91,6 +91,21 @@ class Facts(unittest.TestCase):
         commit(d, {".github/workflows/ci.yml": "on: push\n"})
         self.assertEqual(cf.facts(d, since=base)["changed"], [".github/workflows/ci.yml"])
 
+    def test_since_stale_on_deleted_manifest_and_ci(self):
+        d = make_repo({"web/package.json": "{}\n", ".gitlab-ci.yml": "x: 1\n", "app.py": "x\n"})
+        base = git(d, "rev-parse", "HEAD")
+        git(d, "rm", "-q", "web/package.json", ".gitlab-ci.yml")
+        git(d, "commit", "-qm", "rm")
+        f = cf.facts(d, since=base)
+        self.assertTrue(f["stale"])
+        self.assertEqual(f["changed"], [".gitlab-ci.yml", "web/package.json"])
+
+    def test_since_stale_on_non_ascii_path(self):
+        d = make_repo({"app.py": "x\n"})
+        base = git(d, "rev-parse", "HEAD")
+        commit(d, {"\u00e9/package.json": "{}\n"})
+        self.assertEqual(cf.facts(d, since=base)["changed"], ["\u00e9/package.json"])
+
     def test_since_not_stale_on_source_change(self):
         d = make_repo({"requirements.txt": "a==1\n", "app.py": "x\n"})
         base = git(d, "rev-parse", "HEAD")

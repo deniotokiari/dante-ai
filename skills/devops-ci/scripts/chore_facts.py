@@ -62,6 +62,18 @@ def _match(path, glob):
     return path.count("/") == glob.count("/") and fnmatch.fnmatchcase(path, glob)
 
 
+LOCKFILES = {l for _, locks in MANIFESTS.values() for l in locks}
+
+
+def _context_path(path, prefixes):
+    """A path that feeds project.md by its name alone, tracked now or not (a deleted manifest or CI file counts)."""
+    if _skipped(path, prefixes):
+        return False
+    name = PurePosixPath(path).name
+    return (any(_match(path, g) for _, g in CI) or any(_match(path, g) for g in FIXED_CONTEXT)
+            or name in LOCKFILES or any(fnmatch.fnmatchcase(name, m) for m in MANIFESTS))
+
+
 def facts(root, since=None, artifacts_dir=None):
     try:
         _git(root, "rev-parse", "--git-dir")
@@ -103,8 +115,8 @@ def facts(root, since=None, artifacts_dir=None):
             _git(root, "rev-parse", "--verify", "--quiet", f"{since}^{{commit}}")
         except RuntimeError as e:
             raise RuntimeError(f"--since {since!r} is not a commit") from e
-        changed = [p for p in _git(root, "diff", "--name-only", f"{since}..HEAD").splitlines() if p]
-        hit = sorted(p for p in changed if any(_match(p, g) for g in context))
+        changed = [p for p in _git(root, "diff", "-z", "--name-only", "--no-renames", f"{since}..HEAD").split("\0") if p]
+        hit = sorted(p for p in changed if p in context or _context_path(p, prefixes))
         out["stale"] = bool(hit)
         out["changed"] = hit
     return out
