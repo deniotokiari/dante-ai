@@ -460,8 +460,9 @@ Design 5.3 (gaps A2, A3), in every pipeline. Let `<P>` = `git log -1 --format=%H
 ### Chore audit
 
 No plan gate, no QA, no review, no PR (design 5.3, gap A10). `stage` is `building` while it runs.
-1. Set `stage: building` (a new run: already `planning` from Step 3; set it now) and commit; in Actions mode
-   push and `label --stage building`. On a re-run (the stage was `done`), first **sync** (Build, Start step 2)
+1. Set `stage: building` (a new run: already `planning` from Step 3; set it now) and commit it with every file
+   Step 3 wrote (`status.md`, `intake.md`, `project.md`), subject `dante(<id>): plan`, before DEVOPS runs, so the
+   audit commit holds only `health.md` and `status.md`; in Actions mode push and `label --stage building`. On a re-run (the stage was `done`), first **sync** (Build, Start step 2)
    and **Context refresh**, so the audit reads today's default branch.
 2. **DEVOPS dispatch** with mode `audit` and no task, subject `dante(<id>): audit`. Its write limit is
    `<dir>health.md` only. A `needs-input`, `escalate` or `failed` result is handled as Role results say.
