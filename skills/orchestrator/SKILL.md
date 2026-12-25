@@ -101,6 +101,13 @@ branch, and `origin` always exists.
     command, then every other writer event's body, in order. Redact it as Step 1.5 says.
   - Set `last_handled_at` to the last event in the file, writer or not (`<created_at> <id>`, unquoted).
   - If the issue lacks the `dante` label (a `/dante` start), run `gh-collab` `ensure-dante`.
+  - **Child check** (design 5.3 Splitting): run `gh-collab` `links`. When it gives a `parent` and a `slice`,
+    read `<root>/<parent>/status.md` from `origin/dante/<parent>` (`git show origin/dante/<parent>:<path>`);
+    the issue is a **child** only if its `children:` lists `<slice> #<n>`. Otherwise it is a normal run (go to
+    Step 2). For a child: if any `blocked_by` entry is `open` and no writer event is a bare `/dante start`
+    (`command: dante`, body exactly `/dante start`), `post --kind blocked --update` with "blocked by #<a>, #<b>
+    (open). Comment `/dante start` to start anyway." and end the run (no branch, no commit, no label change).
+    Else go to **Step 3, child** (no Step 2).
   - Then **Step 2**. A decline posts its reason (`post --kind status`) and creates nothing else.
 - **Existing run.** For each `writer: true` event in order:
   1. Write its body with the Write tool to `$RUNNER_TEMP/dante-reply-<event id>.txt` and redact it (Step 1.5).
@@ -213,7 +220,8 @@ Pick the **smallest pipeline that safely fits**; when unsure between two, pick t
 | pipeline | fits | planning before the gate |
 |---|---|---|
 | `quick-fix` | typo, small bug, config tweak: 1–3 acceptance criteria, 1–3 tasks, no new dependency, no data or API shape change | the orchestrator writes `intake.md` and `plan.md` (Step 3, quick-fix) |
-| `feature` | new behavior: a new command, endpoint, screen or option; several outcomes | PO → BA → UI/UX (if UI) → SA (Planning roles) |
+| `feature` | new behavior in an existing product: a new command, endpoint, screen or option; several outcomes | PO → BA → UI/UX (if UI) → SA (Planning roles) |
+| `product` | a new app, service, CLI or library from scratch: the repo has no source yet, or the intake asks for a new standalone component | as `feature`, with the chore facts (Planning roles) |
 | `release` | cut, prepare or publish a release, or a named version ("release v1.2") | the orchestrator writes `intake.md` and `plan.md` (Step 3, release) |
 | `chore` | upkeep only, of one kind: `ci` (add or repair CI or a quality check: tests in CI, lint, format, type check, caching, pinning actions), `deps` (upgrade named dependencies, or "the outdated ones"), `audit` (a health report; nothing changes) | `ci`, `deps`: the orchestrator writes `intake.md` and `plan.md` (Step 3, chore); `audit`: no plan (Chore audit) |
 
@@ -230,8 +238,7 @@ Upkeep mixed with a behavior change is `quick-fix` or `feature`, with the upkeep
 --artifacts-dir <root>`; keep its JSON for Step 3. A `deps` ask with no manifest in the facts → **decline**
 "no dependency manifest found".
 
-Anything larger (a new app from scratch) → **decline**: "needs the product pipeline, which is not in this
-build". An intake that is not a change request for this
+For `product`, run the **chore facts** now (same command) and keep its JSON for SA. An intake that is not a change request for this
 repo (a question, a duplicate, out of scope, still unclear after one question batch) → **decline** with that reason.
 
 A decline prints the reason and ends. It creates no branch, folder or `status.md`.
@@ -249,7 +256,7 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
 5. **quick-fix:** write `<dir>intake.md` from `templates/intake-quick-fix.md` (this skill's directory):
    `## Problem` holds the redacted text verbatim, and `G-1` restates the requested outcome from that text only.
    Then go to **Plan gate**.
-6. **feature:** go to **Planning roles**, with PO in mode `first-pass`.
+6. **feature** and **product:** go to **Planning roles**, with PO in mode `first-pass`.
 7. **release:** write `<dir>intake.md` as for quick-fix. With the release facts from Step 2:
    - `named_error` → an orchestrator question "v<named> is <named_error>; release <proposed> instead?" with
      the proposed version (or the next patch) as default (Role results, `needs-input`);
@@ -258,11 +265,26 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
 8. **chore:** write `<dir>intake.md` as for quick-fix. `ci` and `deps` → **Plan gate**; `audit` → **Chore
    audit** (below), with no plan gate.
 
+9. **child** (Actions only; the Child check found it): create `dante/<id>` from `origin/dante/<parent>`
+   (not the default branch), then sync it (Build, Start step 2), then `<dir>`. `status.md`: the parent's
+   `pipeline`, `reason: slice <S-n> of #<parent>`, `parent: <parent>`, `slice: <S-n>`, `skipped: po, ba,
+   uiux, sa: slice <S-n> of #<parent>`. Run `project-context`. Write `<dir>intake.md` as for quick-fix with
+   `## Problem` = the slice line and "Part of #<parent>; plan: `<root>/<parent>/plan.md`", then **Plan gate**
+   (child).
+
 If a question blocks the plan (yours or a role's), record it as described in Role results, `needs-input`.
+
+**A child run** reads `<root>/<parent>/` (Hard rules) and treats it as fixed: the parent's
+`requirements.md` and `architecture.md` go to DEV, QA and REVIEWER as read-only context ("fixed; scope =
+`<dir>plan.md`"); the parent's `tasks.md` is never passed. Wherever this skill looks at changes "outside
+`<dir>`", `<root>/<parent>/` is excluded like `<dir>` (add `':!<root>/<parent>'` to the pathspec), and REVIEWER
+is told to leave the parent's docs out of its review.
 
 ## Planning roles
 
-The planning sequence of `feature` is `po`, `ba`, `uiux`, `sa`.
+The planning sequence of `feature` and `product` is `po`, `ba`, `uiux`, `sa`. For `product`, SA also gets the
+chore facts JSON (Step 2) and the pipeline name, so it writes the stack ADR for an empty repo and the setup
+tasks first (`sa-tasks`).
 - **UI/UX runs** only when the change adds or alters what a human directly sees or uses: GUI screens, CLI or
   TUI commands and their output, bot or chat messages. Otherwise add `uiux: <reason>` to `skipped`.
 - Dispatch each role in order as the `dante:<role>` subagent (Agent tool). Give it the run id, `<dir>`, the
@@ -296,7 +318,14 @@ Write `<dir>plan.md` from `templates/plan.md`:
 - **quick-fix:** 1–3 `AC-n` (Given/When/Then, concrete data, each citing `G-1`) and 1–3 tasks in the exact
   line format `- [ ] T-n <title> | owner: dev | files: … | tests: … | covers: AC-… | done when: …`, both taken
   from the intake text, never invented;
-- **feature:** `Acceptance criteria` copies every non-dropped `AC-n` line from `requirements.md` inline (same
+- **slices** (`feature`, `product`: `tasks.md` has `## Slices` with two or more lines): a `## Slices` section
+  copying each slice line; in Actions mode add "Approving creates one issue per slice (no `dante` label);
+  each child then gets its own plan and PR." Locally: "Approving builds every slice on this branch.";
+- **child:** `Acceptance criteria` copies, verbatim, the parent's `requirements.md` `AC-n` lines (else its
+  `plan.md` ones) that the slice's tasks cover; `## Tasks` copies the slice's task lines from
+  `<root>/<parent>/tasks.md` (else its `plan.md`) verbatim, same `T-n`, unticked; `Links`: the parent's
+  `plan.md`, `requirements.md`, `architecture.md`. Tasks are ticked in this `plan.md`;
+- **feature** and **product:** `Acceptance criteria` copies every non-dropped `AC-n` line from `requirements.md` inline (same
   IDs, same text); `Tasks` links `tasks.md` and lists each non-dropped `T-n` with its title; `Must / deferred`
   comes from the intake's MoSCoW, else "all Must"; `Links` lists every artifact in `<dir>`. Tasks stay in
   `tasks.md` (DEV ticks them there);
@@ -345,9 +374,12 @@ open questions with defaults, and "approve with `/dante:approve <id>`, or reply 
   updated artifacts. Then Plan gate. An interrupted session resumes through the `planning` row, which runs
   exactly the roles still owed.
 
-**Override** (a reply asking for another pipeline). Only `quick-fix` → `feature` and `chore` → `feature` exist in
-this build; any other target (to or from `release` included) → reply "that pipeline is not in this build" and
-re-post the plan. For `feature`: set `pipeline: feature`, remove `chore_kind`
+**Override** (a reply asking for another pipeline). Only `quick-fix` → `feature`, `chore` → `feature`,
+`feature` ↔ `product` and a child → `feature` exist in this build. `feature` ↔ `product`: set `pipeline`,
+remove `sa` from `roles_done`, commit (`dante(<id>): override to <pipeline>`), and re-run SA (it adds or drops
+the setup tasks), then Plan gate. A child → `feature`: remove the slice entry from `skipped` and run the
+planning roles in `<dir>` with the parent's artifacts as input (`parent:` stays). Any other target (to or from `release` included) → reply "that pipeline is not in this
+build" and re-post the plan. For `feature` (from `quick-fix` or `chore`): set `pipeline: feature`, remove `chore_kind`
 and a new `reason` ("human override at the plan gate"); remove `po, ba, uiux, sa` from `skipped`; keep every
 artifact; set `stage: planning` and commit (`dante(<id>): override to feature`) before dispatching anything.
 Run Planning roles with PO in mode `update`: PO rewrites `intake.md` into the PO sections but keeps the
@@ -357,7 +389,9 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 
 | stage | input | action |
 |---|---|---|
-| `planning` | any | quick-fix, release and chore: redo Step 3 from the first missing artifact. feature: dispatch the first role of the planning sequence that is neither in `roles_done` nor `skipped`; all done → Plan gate |
+| `building` | any, `split: pending` | **Split** from step 1 (never Walk tasks) |
+| `done` | mode run, `children:` set | `post --kind status` with the parent's checklist, each child's state from `gh issue view`; nothing else |
+| `planning` | any | quick-fix, release, chore and child: redo Step 3 from the first missing artifact. feature and product: dispatch the first role of the planning sequence that is neither in `roles_done` nor `skipped`; all done → Plan gate |
 | `needs-input` | a reply to an open stop-options row | Stop with options, the replies list |
 | `needs-input` | a reply to other open `Q-n` rows | use the reply as redacted in Step 1.5; write it into the `answer` column of the open `Q-n` rows it answers (status `answered`). Questions it leaves open that block the plan: ask again for those only. If no `Q-n` is open any more: **restore the stage** (below), commit, then resume what asked (a role's question re-runs that role; an orchestrator question resumes Plan gate) |
 | `needs-input` | no reply, some `Q-n` open | re-post the open questions |
@@ -389,6 +423,24 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 3. **Context refresh** (below).
 4. Go to **Walk tasks**.
 
+In **Actions mode**, when `plan.md` has a `## Slices` section with two or more slices (not a child run), step
+1 also sets `split: pending` in the same commit, and steps 2–4 are replaced by **Split**.
+
+### Split
+
+Design 5.3 Splitting. Actions mode only; `stage: building` and `split: pending` are committed and pushed.
+1. Write `$RUNNER_TEMP/dante-slices.json`: one object per slice line, `{"id": "S-n", "title": <slice title>,
+   "body": <the slice's task lines from tasks.md, the AC-n lines they cover from requirements.md, and
+   "Plan and artifacts: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/dante/<n>/<dir>">, "depends_on": [...]}`.
+2. Run `gh-collab` `split --slices-file <that file>`. It is safe to repeat. A failure (exit 1) → stop with
+   `retry | stop`.
+3. In one commit (`dante(<id>): split`): append ` → #<child>` to each slice line in `plan.md` `## Slices`; in
+   `status.md` set `children: S-1 #<a>, S-2 #<b>, …`, `stage: done`, empty `split`, and add a Deviations line
+   per printed deviation (`split: <text>`). Push.
+4. `post --kind status`: "Split into <k> issues:" then `- [ ] #<child> S-n <title>` per slice, then "Add the
+   `dante` label to a child to start it (a child whose blockers are open waits, or comment `/dante start`).
+   Close this issue when the children are done." Then `label --stage none`, and end the run.
+
 ### Walk tasks
 
 Tasks come from `<dir>tasks.md` if it exists, else `plan.md` `## Tasks`. Skip tasks whose line ends with
@@ -404,6 +456,10 @@ Tasks come from `<dir>tasks.md` if it exists, else `plan.md` `## Tasks`. Skip ta
 - Then read DEV's result (below). On `done`: check that the task is ticked, add `dev` to `roles_done` (once),
   commit any status change, push if `origin` exists, open the **Draft PR** in Actions mode (Actions mode
   section), and take the next task.
+
+In `product`, run **Context refresh** after every task (not only DEVOPS), so the stack and commands the
+skeleton creates reach `project.md` before the next role. Locally, a plan with slices is walked in `T-n`
+order, which is the slice order (`sa-tasks`), with one QA and one review at the end.
 
 When every task is ticked, go to **QA** (`release`: go to **Review**; it has no QA).
 
