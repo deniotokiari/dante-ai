@@ -10,7 +10,8 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   are built. Step 4 (dogfood) is done: `evals.yml`, the `v0.1.0` release (the marketplace pins the tag), and
   dante-ai's own caller (`.github/workflows/dante.yml`, installed by `/dante:init`). New work on dante-ai can go
   through issues labelled `dante`. Step 5 runs in three parts: 5(a) `release` (DEVOPS, `devops-release`, the
-  `release-tag` and `merged` jobs) is done: `v0.2.0` was cut by hand, and dante cut `v0.2.1` through its own `release` pipeline (#21, #22; design §7.1 step 5(a)); 5(b) `chore` and 5(c) `product` + splitting are next. Build order:
+  `release-tag` and `merged` jobs) is done: `v0.2.0` was cut by hand, and dante cut `v0.2.1` through its own `release` pipeline (#21, #22; design §7.1 step 5(a)). 5(b) `chore` (DEVOPS `devops-ci`: `ci`, `deps`, `audit`; context
+  refresh; caller-contract checks) is done (#24; sandbox #44–#48); 5(c) `product` + splitting is next. Build order:
   design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
@@ -18,7 +19,8 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 - `.claude-plugin/`: `plugin.json` (name `dante`, the only place the version lives) and `marketplace.json`.
 - `commands/` (`/dante:run`, `/dante:approve`, `/dante:init`), `agents/` (role subagents), `skills/<name>/` (flat; each skill
   keeps its own templates and scripts). The orchestrator is a skill run by the main session, never a subagent.
-- `scripts/`: `check_repo.py` (manifests, frontmatter, version vs tag, caller template), `dante_resolve.py`
+- `scripts/`: `check_repo.py` (manifests, frontmatter, version vs tag, caller template and contract, with
+  `caller_contract.json`), `dante_resolve.py`
   and `dante_events.py` (the Actions `resolve` job and events step), `dante_init.py` (`/dante:init`'s
   deterministic half: pin, render, merge, read-only checks), with tests. `gh_ops.py` (Actions writes)
   is in `skills/gh-collab/scripts/`.
@@ -51,6 +53,8 @@ does a release cut by hand. `v0.2.0` is cut by hand; later releases go through a
 - Human check before merging (the canary, design 5.11): pin `deniotokiari/dante-sandbox`'s caller to the release
   PR's head (`/dante:init --sha <head>` there), then run label → plan → `/dante approve` → draft PR →
   QA/REVIEWER → COMMENT review → one human review comment → fix push; link the sandbox issue in the PR.
+- `scripts/caller_contract.json`: set `released_caller_version` to its `caller_version` (`check_repo.py`
+  `CALLER_BUMP_NOTE` asks for the Upgrade note while it is behind).
 - A release never adds a job permission in `dante-run.yml` that `templates/workflows/dante.yml` doesn't grant
   (without a `caller_version` bump): every pinned caller's runs would fail at startup (design 5.6, `SP-39`).
 - A release is never re-tagged; a broken release is fixed by a patch release.
@@ -61,6 +65,7 @@ does a release cut by hand. `v0.2.0` is cut by hand; later releases go through a
   - `python3 -I -m unittest discover -s scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s skills/gh-collab/scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s skills/devops-release/scripts -p 'test_*.py'`
+  - `python3 -I -m unittest discover -s skills/devops-ci/scripts -p 'test_*.py'`
   - `bash .claude/skills/docs-garden/tests/test_check.sh`: must end with PASS (the finding lines before it
     come from test fixtures and are expected).
   - `python3 -I .claude/skills/docs-garden/scripts/check_docs.py --informational STALE`

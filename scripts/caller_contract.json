@@ -1,0 +1,26 @@
+{
+  "caller_version": 1,
+  "released_caller_version": 1,
+  "inputs": {
+    "caller_version": {
+      "type": "number",
+      "required": true
+    },
+    "timeout_minutes": {
+      "type": "number",
+      "required": false
+    },
+    "max_turns": {
+      "type": "number",
+      "required": false
+    }
+  },
+  "secrets": {
+    "CLAUDE_CODE_OAUTH_TOKEN": {
+      "required": false
+    },
+    "ANTHROPIC_API_KEY": {
+      "required": false
+    }
+  }
+}

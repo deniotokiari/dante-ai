@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The `chore` pipeline (design step 5(b)): `ci` (DEVOPS adds or repairs a CI check that already runs locally;
+  in Actions as a proposal under the run folder's `ci/`), `deps` (DEVOPS bumps with the package manager, DEV
+  fixes breakage) and `audit` (`health.md` from commands and exit codes; no plan gate, no PR; the issue closes
+  with a summary comment). DEVOPS gains `devops-ci` and `chore_facts.py`.
+- Context refresh: `project.md` is rewritten (`project-context` mode `refresh`) when a manifest, lockfile, CI
+  file or the `dante-setup` composite changes during a run (gaps A2, A3).
+- `gh_ops.py close`; `check_repo.py` `CALLER_PERMISSIONS`, `CALLER_CONTRACT` and `CALLER_BUMP_NOTE` with
+  `scripts/caller_contract.json` (gap C5).
+
 ## [0.2.1] - 2026-12-25
 
 ### Upgrade notes

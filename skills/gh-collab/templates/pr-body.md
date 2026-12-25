@@ -17,7 +17,7 @@ Closes #<n>
 
 ## Human check
 
-<human-check items from qa-report.md (`release`: the `human-check:` Deviations lines from DEVOPS), or "none">
+<human-check items from qa-report.md and the `human-check:` Deviations lines from DEVOPS (`release`: only those), or "none">
 
 ## Deviations
 
@@ -29,7 +29,7 @@ Closes #<n>
 
 ## CI files to move
 
-<files under <dir>ci/ to move into .github/ by hand, or "none">
+<each file under <dir>ci/ as "`<dir>ci/<p>` → `.github/<p>`": move it and delete the copy in the same commit, then comment on the PR so dante re-runs QA and the review; or "none">
 
 ## Risk
 

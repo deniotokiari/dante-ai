@@ -42,6 +42,8 @@ copy failure becomes an open question, never a stop. Local chat images: ask the 
   - `label --stage <none|needs-input|awaiting-approval|building|in-review>` after every stage change
     (`planning` → `none`). It creates missing labels and keeps at most one stage label.
   - `ensure-dante`, when a `/dante` comment started the run on an unlabeled issue.
+  - `close` closes the issue as completed (only at a `chore` audit's end); prints `closed`, or `exists` when it
+    already was.
   - `pr-state` prints `<none|open|merged|closed> <number or ->` for the newest PR from this repository's own
     branch `dante/<n>` (fork PRs never count).
   - `pr-open --base <default> --title-file <file> --body-file <file>` creates the **draft** PR for

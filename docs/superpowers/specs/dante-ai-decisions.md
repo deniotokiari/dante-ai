@@ -225,3 +225,20 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Publish dispatch if `SP-39` fails | `publish_workflow:` stays in the contract; the `merged` comment gives the dispatch command; the job dispatches after a later `caller_version` bump | dropping the key (removing it later is itself a contract change) | builder (builder check) |
 | No new job permission without a caller bump (`SP-39` result) | a dante-ai release never adds a job permission that callers of the same `caller_version` don't grant; `actions: write` waits for the next `caller_version` bump | asking for it in `release-tag` now (every older caller's runs fail at startup, sandbox run 51765786543) | probe (2026-12-25) |
 | Dependabot name and cooldown (`SP-15` result) | the template's `allow:`/`ignore:` name `"<owner>/dante-ai/*"`; `/dante:init` rewrites an old bare name in place; targets keep Dependabot's default 3-day cooldown, dante-ai's own config excludes itself | the bare repo name (matches nothing); turning the cooldown off in targets (a bad release would spread at once) | sandbox (2026-12-25) |
+
+**Rev 16 decisions** (step 5(b) design, chore, 2026-12-25; the user asked Claude to make these calls):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Chore kinds | `ci`, `deps`, `audit`, as `chore_kind:` in `status.md`; upkeep mixed with behavior is `quick-fix`/`feature` with `owner: devops` tasks | one generic chore (DEVOPS would guess the mode) | Claude |
+| Chore planning | the orchestrator plans `ci` and `deps` like `quick-fix`, from `chore_facts.py`; SA never runs (gap A17) | SA for multi-module upgrades now (needs a chore mode in `sa-design`) | Claude |
+| A new check with findings | DEVOPS asks: fix them in this PR (default, adds a DEV task) or add the check without them | always fixing (scope creep) or a non-blocking check (a check nobody reads) | Claude |
+| Dependency majors | only when the intake names them; others found go to `plan.md` as deferred | bumping majors on "upgrade outdated" | Claude |
+| Audit end state (A10) | `health.md` on `dante/<id>` (no PR), summary comment, `stage: done` committed, issue closed as completed; a reopen re-runs it | keeping the issue open (nothing would close it); a PR with only `health.md` (merges a report into the default branch) | Claude |
+| Context refresh (A2, A3) | after sync and every DEVOPS dispatch, `chore_facts.py --since` decides; `project-context` mode `refresh`; a `ci` change to setup steps also updates `dante-setup` | refreshing on every run (slow, churns `project.md`) | Claude |
+| Contract check (C5) | `check_repo.py`: job permissions within the caller's (`SP-39`), and a recorded contract per `caller_version` in `scripts/caller_contract.json` | hashing the whole caller template (every comment change would fail) | Claude |
+| Chore evals | `chore-ci` and `chore-audit`; `deps` is checked in the sandbox only | a `deps` eval (needs a package index on every run) | Claude |
+| Chore commands in Actions (builder check) | no new allow rule: package-manager and audit commands go through auto mode; a refusal stops with options (`SP-40`) | an allow rule or wrapper for installs (network installs beside untrusted issue text) | Claude |
+| `<dir>ci/` (builder check) | counts as a change outside `<dir>` for the Draft PR, staleness and human-commit rules | treating proposals as run records (a `ci` chore would never get a PR) | Claude |
+| Marked breaking (builder check) | `released_caller_version` in `caller_contract.json`; while behind, the newest CHANGELOG section's Upgrade notes name `/dante:init` | reading the contract at the last tag (a git dependency in `check_repo.py`) | Claude |
+| Plan changes after approve (builder check) | the orchestrator writes them: a `deferred:` result field, and a DEV task appended from a "fix them" answer; no new plan gate | DEVOPS writing `plan.md` (outside its write limit); re-opening the gate (the human already chose) | Claude |
