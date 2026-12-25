@@ -5,3 +5,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # dante-ai's own caller takes a new dante-ai release at once; everything else waits GitHub's default 3 days.
+    cooldown:
+      default-days: 3
+      exclude:
+        - "deniotokiari/dante-ai*"
