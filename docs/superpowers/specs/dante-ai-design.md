@@ -651,7 +651,9 @@ plan gate covers the split.
   from `depends on:`. Idempotent: a slice whose marked child already exists is not created again. If the
   sub-issue or dependency API refuses (`SP-23`), the body lines stay the only links and a Deviations line says
   so (`split` prints the children and the refusals; it writes only to issues it created, with dante's marker,
-  and the links between them). Then, in one commit, `plan.md` `## Slices` records each child's number, and
+  and the links between them; it refuses unless the pushed `status.md` says `split: pending`, caps a parent's
+  children at 10 in all, and strips dante markers and "Blocked by" / "Part of" lines from the slice text it is
+  given, so only the trailer it writes counts). Then, in one commit, `plan.md` `## Slices` records each child's number, and
   `status.md` gets `children:`, `stage: done` (committed: the parent has no PR) and loses `split:`; the parent gets a checklist comment (`- [ ] #<child> S-n
   <title>`, "add the `dante` label to a child to start it"), the stage label is removed, and the run ends.
   The parent stays open; a human closes it when the children are done. A later writer comment on the parent
@@ -661,21 +663,24 @@ plan gate covers the split.
   `origin/dante/<parent>` lists it in `children:`; the sub-issue API only confirms. Any other issue, a sub-issue
   of a human's parent included, gets a normal run. **Blockers:** at a run with no `dante/<child>` branch yet,
   if a "blocked by" issue (API and body line, together) is still open and no writer event is a bare
-  `/dante start`, the orchestrator posts (or edits: marker kind `blocked`) "blocked by #… (open); comment
-  `/dante start` to start anyway" and ends with no branch and no label change. A later run starts once the
-  blockers are closed, or on `/dante start`. **Plan:** no planning roles (`skipped: po, ba, uiux, sa: slice S-n of #<parent>`);
+  `/dante start`, the orchestrator posts (or edits: marker kind `blocked`) "blocked by #… (open); after they
+  close, comment here (or re-add the label); `/dante start` starts now" and ends with no branch and no label
+  change (a blocker closing sends the child no event). A marked issue whose parent's `children:` doesn't list
+  it (the split commit never reached `dante/<parent>`) gets "the split is not recorded" and no run. **Plan:** no planning roles (`skipped: po, ba, uiux, sa: slice S-n of #<parent>`);
   the orchestrator writes `intake.md` (the slice, linking the parent) and `plan.md` from the parent's
   artifacts: the slice's task lines copied verbatim (same `T-n`, unticked), the `AC-n` lines they cover copied
   from the parent's `requirements.md`, the parent's pipeline. `status.md` records `parent` and `slice`.
-  **Branch:** `dante/<child>` from `origin/dante/<parent>`, then a sync merge of the default branch, so the
+  **Branch:** `dante/<child>` from `origin/dante/<parent>`, then a sync merge of the default branch (conflicts
+  only under `<root>/<parent>/` take the parent branch's copy, without DEV), so the
   plan is against the merged code of the slices it depends on, and the parent's artifacts land with the first
   child that merges. The child's `plan.md` is the source of its `AC-n` and tasks (ticks go
   there); the parent's `requirements.md` and `architecture.md` are read-only context for DEV, QA and REVIEWER
   ("fixed; scope = `plan.md`"), and the parent's `tasks.md` is never passed. `<root>/<parent>/` counts like
   `<dir>` (excluded) in the Draft PR, staleness and human-commit rules and in REVIEWER's diff; `<dir>ci/` still
-  counts as outside. Plan feedback revises the child's `plan.md`; a human override "use the feature pipeline"
-  at the child's plan gate runs PO, BA and SA in `<dir>` with the parent's artifacts as input (`parent:`
-  stays). Each child passes its own plan gate and review.
+  counts as outside. Plan feedback revises the child's `plan.md`; feedback that changes its scope or an
+  `AC-n`, a material escalation, or a human "use the feature pipeline" makes it a `feature` run in `<dir>`
+  (`slice:` emptied, `parent:` kept; PO, BA and SA with the parent's artifacts as input). A run with `parent:`
+  never splits again; its slices are built on its own branch. Each child passes its own plan gate and review.
 - **Locally:** no sub-issues. After `/dante:approve` the run builds every slice in `depends on:` order on one
   branch (Walk tasks takes the tasks slice by slice; `sa-tasks` numbers tasks so `T-n` order agrees), with one
   QA and one review at the end.
