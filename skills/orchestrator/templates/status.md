@@ -2,6 +2,7 @@
 dante_version: <plugin version from ${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json>
 pipeline: <quick-fix>
 reason: <one line: why this pipeline>
+chore_kind:
 stage: planning
 roles_done: []
 skipped: []

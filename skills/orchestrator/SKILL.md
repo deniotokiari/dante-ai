@@ -151,7 +151,7 @@ branch, and `origin` always exists.
   4. **QA** (not for `release`) and **Review** run as in Build, then **Done (Actions)**; the ready comment answers the other
      change events from those Deviations lines.
 - **Labels and posts** (`gh-collab`, Actions):
-  - after every `stage` change, `label --stage <stage>` (`planning` → `none`); and once before every
+  - after every `stage` change, `label --stage <stage>` (`planning` and `done` → `none`); and once before every
     Actions run ends, even "nothing new", `label --stage <stage from status.md>`, so a label left by a
     failure step or a cleanup is rewritten (except the `merged` / `closed` exits of PR state first);
   - the plan → `post --kind plan --update`;
@@ -162,7 +162,8 @@ branch, and `origin` always exists.
     `/dante:run` line; a question post asks for an answer as a comment; a stop post says "Comment `retry`,
     `re-plan` or `stop`" (or `more`).
 - **Draft PR** (design 5.4). After any DEV or DEVOPS push (Walk tasks, a QA fix or a review fix) and at the start of
-  Done (Actions): if `status.md` `pr:` is empty and `git diff --name-only <default>...HEAD -- . ':!<dir>'` is non-empty, write the title and the body
+  Done (Actions): if `status.md` `pr:` is empty and the changes outside `<dir>` since `<default>...HEAD` are
+  non-empty (`<dir>ci/` counts as outside: Walk tasks), write the title and the body
   (from `gh-collab`'s `templates/pr-body.md`) to temp files, run `gh-collab` `pr-open`, write `pr: <number>`
   to `status.md`, commit (`dante(<n>): draft PR #<number>`) and push. `pr-open` finds an open PR before it
   creates one, so a run that stopped before writing `pr:` reuses its PR. If `pr-open` fails because the PR
@@ -211,6 +212,7 @@ Pick the **smallest pipeline that safely fits**; when unsure between two, pick t
 | `quick-fix` | typo, small bug, config tweak: 1–3 acceptance criteria, 1–3 tasks, no new dependency, no data or API shape change | the orchestrator writes `intake.md` and `plan.md` (Step 3, quick-fix) |
 | `feature` | new behavior: a new command, endpoint, screen or option; several outcomes | PO → BA → UI/UX (if UI) → SA (Planning roles) |
 | `release` | cut, prepare or publish a release, or a named version ("release v1.2") | the orchestrator writes `intake.md` and `plan.md` (Step 3, release) |
+| `chore` | upkeep only, of one kind: `ci` (add or repair CI or a quality check: tests in CI, lint, format, type check, caching, pinning actions), `deps` (upgrade named dependencies, or "the outdated ones"), `audit` (a health report; nothing changes) | `ci`, `deps`: the orchestrator writes `intake.md` and `plan.md` (Step 3, chore); `audit`: no plan (Chore audit) |
 
 A `release` intake that also asks for other changes stays `release`: the other asks go to `plan.md` as
 deferred ("needs its own issue") and are never built in the release PR. For `release`, run the **release
@@ -219,8 +221,14 @@ facts** now, on the default branch, before Step 3 creates anything:
 when the intake names a version) and keep its JSON for Step 3 and the Plan gate. `nothing_to_release` →
 **decline** "nothing to release since <last_tag>".
 
-Anything larger (a new app from scratch, a CI or dependency chore) → **decline**: "needs the
-<product\|chore> pipeline, which is not in this build". An intake that is not a change request for this
+Upkeep mixed with a behavior change is `quick-fix` or `feature`, with the upkeep as `owner: devops` tasks
+(they run as `chore` `ci` / `deps` tasks). For `chore`, pick the kind (`ci`, `deps` or `audit`) and run the
+**chore facts** now: `python3 -I ${CLAUDE_PLUGIN_ROOT}/skills/devops-ci/scripts/chore_facts.py --root .
+--artifacts-dir <root>`; keep its JSON for Step 3. A `deps` ask with no manifest in the facts → **decline**
+"no dependency manifest found".
+
+Anything larger (a new app from scratch) → **decline**: "needs the product pipeline, which is not in this
+build". An intake that is not a change request for this
 repo (a question, a duplicate, out of scope, still unclear after one question batch) → **decline** with that reason.
 
 A decline prints the reason and ends. It creates no branch, folder or `status.md`.
@@ -230,7 +238,8 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
 1. Create `dante/<id>` from the default branch, then `<dir>`.
 2. Write `<dir>status.md` from `templates/status.md`: `pipeline`, `reason`, `stage: planning`, one `runs`
    line (date, "plan"), and `skipped` (quick-fix: `po, ba, uiux, sa: quick-fix`; release:
-   `po, ba, uiux, sa, qa: release`).
+   `po, ba, uiux, sa, qa: release`; chore: `po, ba, uiux, sa: chore`, and `chore_kind: <ci|deps|audit>`; an
+   audit's `runs` line says "audit").
 3. Run `dante:project-context` for `<id>`. It writes `<dir>project.md`.
 4. Use the redacted intake and its kinds from Step 1.5 (for an issue intake: redact the issue body the same
    way now, before anything is written).
@@ -243,6 +252,8 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
      the proposed version (or the next patch) as default (Role results, `needs-input`);
    - `tag_exists` → the same kind of question, with the next free version as default;
    - else go to **Plan gate**.
+8. **chore:** write `<dir>intake.md` as for quick-fix. `ci` and `deps` → **Plan gate**; `audit` → **Chore
+   audit** (below), with no plan gate.
 
 If a question blocks the plan (yours or a role's), record it as described in Role results, `needs-input`.
 
@@ -296,6 +307,18 @@ Write `<dir>plan.md` from `templates/plan.md`:
   `Must / deferred` with any other ask of the intake as deferred; and an `## After the merge` line: "a shell
   job tags v<v> at the merge commit and creates the GitHub Release (Actions, with the `pull_request: closed`
   trigger); dante never publishes";
+- **chore** (`ci`, `deps`): 1–3 `AC-n` from the intake (Given/When/Then, citing `G-1`; `ci`: "the <check> runs
+  in <CI system from the facts> on push and pull request and passes on this branch"; `deps`: "<dep> is at
+  <the named version, or the newest within its current major> in <manifest> and <lockfile>, and the test suite
+  passes"), a `## Facts` list (CI files, manifests and lockfiles, `dante_setup`), and the tasks:
+  - `ci`: `- [ ] T-1 <title> | owner: devops | files: <the CI files to change; the dante-setup composite when
+    setup steps change> | tests: <the check's command> | covers: AC-… | done when: the check passes locally`;
+  - `deps`: `- [ ] T-1 Bump <deps> | owner: devops | files: <manifests>, <lockfiles> | tests: <test command> |
+    covers: AC-… | done when: the versions are bumped by the package manager` and `- [ ] T-2 Fix breakage from
+    the bump | owner: dev | files: as needed | tests: <test command> | covers: AC-… | done when: the test suite
+    passes (no change when nothing broke)`;
+  - `Must / deferred`: majors only when the intake names them; every other ask as deferred. In Actions mode a
+    `.github/<p>` file in `files:` is listed as `<dir>ci/<p>` (Actions never writes under `.github/`);
 - the redactions and hidden text (kinds and counts);
 - `Author write access`: `n/a (local)` for text intake, else from `gh api repos/{owner}/{repo}/collaborators/<login>/permission`;
 - every assumption and every open question with its default. Each open question is also a `Q-n` row in
@@ -309,7 +332,7 @@ open questions with defaults, and "approve with `/dante:approve <id>`, or reply 
 
 **Plan feedback** (a reply at `awaiting-approval`, redacted in Step 1.5). Record it as a Deviations line
 `plan feedback: <text>` (that line is how a later session finds it). Then:
-- **quick-fix** and **release:** revise `plan.md` (and `intake.md` only by appending to Assumptions); go to
+- **quick-fix**, **release** and **chore:** revise `plan.md` (and `intake.md` only by appending to Assumptions); go to
   Plan gate. A release version change re-runs the facts with `--version`.
 - **feature:** route it to the **earliest affected role**: scope or goals → `po` (mode `update`); behavior or
   acceptance criteria → `ba`; screens, output or copy → `uiux`; technical approach or tasks → `sa`. **Before
@@ -319,8 +342,9 @@ open questions with defaults, and "approve with `/dante:approve <id>`, or reply 
   updated artifacts. Then Plan gate. An interrupted session resumes through the `planning` row, which runs
   exactly the roles still owed.
 
-**Override** (a reply asking for another pipeline). Only `quick-fix` → `feature` exists in this build; any other
-target (to or from `release` included) → reply "that pipeline is not in this build" and re-post the plan. For `feature`: set `pipeline: feature`
+**Override** (a reply asking for another pipeline). Only `quick-fix` → `feature` and `chore` → `feature` exist in
+this build; any other target (to or from `release` included) → reply "that pipeline is not in this build" and
+re-post the plan. For `feature`: set `pipeline: feature`, remove `chore_kind`
 and a new `reason` ("human override at the plan gate"); remove `po, ba, uiux, sa` from `skipped`; keep every
 artifact; set `stage: planning` and commit (`dante(<id>): override to feature`) before dispatching anything.
 Run Planning roles with PO in mode `update`: PO rewrites `intake.md` into the PO sections but keeps the
@@ -330,7 +354,7 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 
 | stage | input | action |
 |---|---|---|
-| `planning` | any | quick-fix and release: redo Step 3 from the first missing artifact. feature: dispatch the first role of the planning sequence that is neither in `roles_done` nor `skipped`; all done → Plan gate |
+| `planning` | any | quick-fix, release and chore: redo Step 3 from the first missing artifact. feature: dispatch the first role of the planning sequence that is neither in `roles_done` nor `skipped`; all done → Plan gate |
 | `needs-input` | a reply to an open stop-options row | Stop with options, the replies list |
 | `needs-input` | a reply to other open `Q-n` rows | use the reply as redacted in Step 1.5; write it into the `answer` column of the open `Q-n` rows it answers (status `answered`). Questions it leaves open that block the plan: ask again for those only. If no `Q-n` is open any more: **restore the stage** (below), commit, then resume what asked (a role's question re-runs that role; an orchestrator question resumes Plan gate) |
 | `needs-input` | no reply, some `Q-n` open | re-post the open questions |
@@ -344,7 +368,9 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 | `awaiting-approval` | mode approve | **build** (see Build, Start) |
 | `building` | mode run, `release` | sync; an unticked task → Walk tasks; `review.md` missing or stale → Review; review `Verdict: FAIL` and `review_round < 2` → Review step 4 (fixes); otherwise → Done (local). Never QA |
 | `building` | mode run | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: BLOCKED` (not stale) → stop with `retry \| re-plan \| stop`; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → then the review, in this order: `review.md` missing or stale (Review) → Review; review `Verdict: FAIL` and `review_round < 2` → Review step 4 (fixes); review `Verdict: FAIL` and `review_round >= 2` → Done (local); review `Verdict: PASS` → Done (local) |
+| `building` | mode run, `chore` audit | **Chore audit** from step 1 (an unfinished audit) |
 | `in-review` | mode run | print "ready; open a PR if you want one", the QA and review verdicts and any open blocking `R-n`; do nothing else |
+| `done` | mode run, `chore` audit | run **Chore audit** again: a new `runs` line ("audit"), `health.md` overwritten (a reopened issue in Actions) |
 | any other | mode approve | print the current stage; do nothing |
 
 ## Build
@@ -357,7 +383,8 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 2. **Sync:** `git merge <default> -m "dante(<id>): sync <default>" -m "Dante-Run: <id>"` into `dante/<id>`
    (merge, never rebase; the message keeps the commit rule). On a conflict outside
    `<dir>`, dispatch DEV with the conflict list; if DEV doesn't return `done`, handle it as a role result (below).
-3. Go to **Walk tasks**.
+3. **Context refresh** (below).
+4. Go to **Walk tasks**.
 
 ### Walk tasks
 
@@ -365,9 +392,11 @@ Tasks come from `<dir>tasks.md` if it exists, else `plan.md` `## Tasks`. Skip ta
 `dropped: <reason>`. For each other unticked task, in order:
 - `owner: dev` → dispatch the `dante:dev` subagent (Agent tool) with: run id, `<dir>`, the default branch,
   the task ID, and the artifact paths (`project.md`, `plan.md`, `intake.md`, plus `requirements.md`/`tasks.md` if present).
-- `owner: devops` → **DEVOPS dispatch** (below) with the task ID and the approved version from `plan.md`,
-  subject `dante(<id>): devops`. On success, tick the task in `plan.md` and commit that tick in the same commit;
-  open the **Draft PR** in Actions mode (title: the project's convention, else `chore(release): v<v>`); take
+- `owner: devops` → **DEVOPS dispatch** (below) with the task ID (`release`: and the approved version from
+  `plan.md`; any other pipeline: mode `chore_kind`, or `ci` / `deps` from the task in `quick-fix` and
+  `feature`), subject `dante(<id>): devops`. On success, tick the task in `plan.md` and commit that tick in the
+  same commit; open the **Draft PR** in Actions mode (title: the project's convention, else
+  `chore(release): v<v>` for `release`, `ci: <task title>` or `chore(deps): <task title>` for a chore); take
   the next task.
 - Then read DEV's result (below). On `done`: check that the task is ticked, add `dev` to `roles_done` (once),
   commit any status change, push if `origin` exists, open the **Draft PR** in Actions mode (Actions mode
@@ -375,24 +404,63 @@ Tasks come from `<dir>tasks.md` if it exists, else `plan.md` `## Tasks`. Skip ta
 
 When every task is ticked, go to **QA** (`release`: go to **Review**; it has no QA).
 
+**`<dir>ci/` is code** (design 5.3): wherever this skill looks at changes "outside `<dir>`" (the Draft PR
+check, QA and review staleness), a change under `<dir>ci/` counts as outside: use
+`git diff --name-only <A>..<B> -- . ':!<dir>'` **and** `git diff --name-only <A>..<B> -- '<dir>ci/'`, and
+treat the union as the changes outside `<dir>`.
+
 ### DEVOPS dispatch
 
 DEVOPS never commits; you check its files and commit them. Used by Walk tasks, Review step 4 and the human
 review round, each giving the findings (if any) and the commit subject.
 1. Commit any pending `status.md` (or cursor) change first, then note `<before>` = `git rev-parse HEAD`.
-2. Dispatch the `dante:devops` subagent with: run id, `<dir>`, the default branch, the approved version from
-   `plan.md`, the artifact paths, and the task ID or the findings.
+2. Dispatch the `dante:devops` subagent with: run id, `<dir>`, the default branch, the pipeline (`release` or
+   `chore`), `release`: the approved version from `plan.md`; otherwise the mode (`ci`, `deps` or `audit`) and
+   whether this is Actions mode; the artifact paths, and the task ID or the findings.
 3. **HEAD check:** if HEAD moved (DEVOPS committed, which it must never do), `git reset --hard <before>`, add
    the Deviations line `write-limit: devops committed, reset to <before>`, and handle it as `failed`.
 4. Read its result (Role results). Only on `done`:
-5. **Write-limit check:** the allowed paths are the `files:` of the release task line in `plan.md`, plus the
-   files the project's release rules name (DEVOPS lists them in `artifacts`; none under `.github/` in Actions
-   mode). Every path in `git status --porcelain` must be allowed; otherwise revert each other path
+5. **Write-limit check:** the allowed paths are the `files:` of the task line in `plan.md` (for `release`, plus
+   the files the project's release rules name, which DEVOPS lists in `artifacts`; for an audit, only
+   `<dir>health.md`). In Actions mode nothing under `.github/` is allowed, and a `.github/<p>` in `files:`
+   allows `<dir>ci/<p>` instead. Every path in `git status --porcelain` must be allowed; otherwise revert each other path
    (`git checkout -- <path>` if tracked, else delete it), add the Deviations line
    `write-limit: devops wrote <paths>, reverted`, and handle it as `failed` (nothing below runs).
-6. Otherwise add each new `human-check:` item as a Deviations line `human-check: <item>` (once), add `devops` to
-   `roles_done` (once), commit everything with the given subject and the trailer, and push if `origin` exists.
-   With no change at all, commit nothing and say so in the summary.
+6. Otherwise add each new `human-check:` item as a Deviations line `human-check: <item>` (once), add each
+   `deferred:` item to `plan.md` `## Must / deferred` as a deferred line (once), add `devops` to `roles_done`
+   (once), commit everything with the given subject and the trailer, and push if `origin` exists. With no
+   change at all, commit nothing and say so in the summary.
+7. **Context refresh** (below).
+
+**A check with findings** (`ci`, design 5.2): DEVOPS returns `needs-input` with "fix them in this PR, or add
+the check later?". It goes out as any `needs-input` batch. When the answer is "fix them" (or the default is
+accepted), insert before the DEVOPS task, in `plan.md`, `- [ ] T-<next> Fix the <check> findings | owner: dev |
+files: as needed | tests: <the check's command> | covers: <the task's AC> | done when: <check> passes` (no new
+plan gate: the human chose the wider scope in that answer); Walk tasks then runs DEV first and DEVOPS again.
+"Later" → mark the DEVOPS task `dropped: <check> deferred by human (Q-n)` and add it to `## Must / deferred`.
+
+### Context refresh
+
+Design 5.3 (gaps A2, A3), in every pipeline. Let `<P>` = `git log -1 --format=%H -- <dir>project.md`. Run
+`python3 -I ${CLAUDE_PLUGIN_ROOT}/skills/devops-ci/scripts/chore_facts.py --root . --artifacts-dir <root>
+--since <P>`. `stale: false` → nothing. `stale: true` → run `dante:project-context` in mode `refresh` with the
+`changed` paths, check that only `<dir>project.md` changed (revert anything else), and commit it
+(`dante(<id>): project refresh`); push if `origin` exists.
+
+### Chore audit
+
+No plan gate, no QA, no review, no PR (design 5.3, gap A10). `stage` is `building` while it runs.
+1. Set `stage: building` (a new run: already `planning` from Step 3; set it now) and commit; in Actions mode
+   push and `label --stage building`.
+2. **DEVOPS dispatch** with mode `audit` and no task, subject `dante(<id>): audit`. Its write limit is
+   `<dir>health.md` only. A `needs-input`, `escalate` or `failed` result is handled as Role results say.
+3. Set `stage: done`, add `devops` to `roles_done`, commit (`dante(<id>): audit done`), push if `origin` exists.
+4. **Actions mode:** `post --kind status` with the first line of `health.md`, its checks table and its findings
+   (`F-n` lines; at most 20, then "… and <k> more"), a link to
+   `$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/dante/<n>/<dir>health.md`, and "Open an issue for each finding you
+   want fixed."; then `label --stage none`; then `gh-collab` `close`. **Locally:** print the same summary and the
+   path of `health.md`.
+5. End the run (Ending every run). The final label rewrite of Actions mode uses `none` for stage `done`.
 
 ### Role results
 
@@ -429,8 +497,8 @@ the raw text. Record that redacted reply in the row's `answer` column, then:
 ### QA
 
 **Stale report:** let `<R>` = `git log -1 --format=%H -- <dir>qa-report.md` (QA's own commit of the report,
-which also holds its acceptance tests). The report is stale if `git diff --name-only <R>..HEAD -- . ':!<dir>'` is
-non-empty (a later commit touches files outside `<dir>`). Commits that change only `<dir>`, and QA's own test
+which also holds its acceptance tests). The report is stale if the changes outside `<dir>` in `<R>..HEAD` are
+non-empty (a later commit touches files outside `<dir>`, or under `<dir>ci/`: Walk tasks). Commits that change only `<dir>`, and QA's own test
 files, never make it stale.
 
 1. Dispatch the `dante:qa` subagent with: run id, `<dir>`, the default branch, round `qa_round + 1`, and any
@@ -449,8 +517,8 @@ files, never make it stale.
 
 ### Review
 
-**Stale review:** let `<V>` = `git log -1 --format=%H -- <dir>review.md`. The review is stale if
-`git diff --name-only <V>..HEAD -- . ':!<dir>'` is non-empty.
+**Stale review:** let `<V>` = `git log -1 --format=%H -- <dir>review.md`. The review is stale if the changes
+outside `<dir>` in `<V>..HEAD` are non-empty (`<dir>ci/` counts as outside: Walk tasks).
 
 REVIEWER runs only after a QA `PASS` that is not stale (`release`: after DEVOPS, with no QA).
 1. Dispatch the `dante:reviewer` subagent with: run id, `<dir>`, the default branch, and round `review_round + 1`
