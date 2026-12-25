@@ -1375,7 +1375,10 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
    `gh_ops.py close`, `check_repo.py` `CALLER_PERMISSIONS` / `CALLER_CONTRACT` with
    `scripts/caller_contract.json`, and the `chore-ci` and `chore-audit` eval cases;
    (c) **product + splitting:** DEVOPS setup, sub-issues and "blocked by" (`SP-23`, D2).
-   **Done when (b):**
+   **Done when (b):** met 2026-12-25 (dante-ai PR #24: unit tests in `ci.yml`, all eval cases PASS; sandbox:
+   `ci` #45 → PR #47 with `.dante/45/ci/workflows/ci.yml`, moved by a human commit that re-ran QA and the
+   review, merged; `deps` #46 → PR #48, `requests` 2.31.0 → 2.34.2 within its major, merged; audit #44
+   commented with `health.md` on `dante/44` and closed, no PR).
    - the unit tests for `chore_facts.py`, `gh_ops.py close` and the new `check_repo.py` findings pass in `ci.yml`;
    - the `chore-ci` eval case passes (a fixture without CI ends at `in-review` with a workflow that runs its
      tests, QA PASS, `review.md`, and DEVOPS inside its write limit), the `chore-audit` case passes (stage
@@ -1445,7 +1448,7 @@ scratch run.
 | SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | partly (2026-12-25, sandbox run 51764213546): the `v0.1.1` tag and release made by `release-tag` started no workflow (the sandbox `ci.yml` runs on every `push`); the `gh workflow run` half waits for the dispatch (`SP-39`) |
 | SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
 | SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | yes (2026-12-25): the sandbox caller pinned to dante-ai PR #14's head `72c282e` before its merge ran the whole release (sandbox #29, #30) |
-| SP-40 | Auto mode in Actions allows a `deps` bump (`pip install -U …`, `npm install <pkg>@<v>`) and an audit tool (`pip-audit`, `npm audit`) | 5.2 DEVOPS Chores | `deps` and `audit` locally only; Actions declines them with "run it locally" | 5(b) | |
+| SP-40 | Auto mode in Actions allows a `deps` bump (`pip install -U …`, `npm install <pkg>@<v>`) and an audit tool (`pip-audit`, `npm audit`) | 5.2 DEVOPS Chores | `deps` and `audit` locally only; Actions declines them with "run it locally" | 5(b) | partly (2026-12-25, sandbox #44, #46, caller pinned to PR #24's head): `pip list --outdated` (exit 0) and the `deps` bump of a pin file ran in Actions; `pip-audit` is not on the runner, so the audit reported "not checked". An audit tool's run under auto mode is still unchecked (A18) |
 | SP-39 | A caller that grants no `actions: write` still runs every job of a `dante-run.yml` whose `release-tag` job asks for it (or every run fails at startup) | 5.6 Permissions, 5.11 Optional caller additions | leave the publish dispatch out; the notes list the command | 5(a) | no (2026-12-25, sandbox run 51765786543): `startup_failure`, no job ran → fallback taken; a release never adds a job permission the caller doesn't grant (5.6) |
 | SP-25 | A token for the separate gate job can `gh pr merge --auto --match-head-commit` | 5.6 Gate job | `GITHUB_TOKEN` with `pull-requests: write` (its merge push then doesn't trigger push workflows) | 7 | |
 | SP-26 | `--match-head-commit` holds at merge time, not only when arming; who the merge actor is | 5.12 | none in design: re-plan the gate | 7 | |
