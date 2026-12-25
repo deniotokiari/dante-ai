@@ -42,6 +42,13 @@ copy failure becomes an open question, never a stop. Local chat images: ask the 
   - `label --stage <none|needs-input|awaiting-approval|building|in-review>` after every stage change
     (`planning` → `none`). It creates missing labels and keeps at most one stage label.
   - `ensure-dante`, when a `/dante` comment started the run on an unlabeled issue.
+  - `split --slices-file <json>` (design 5.3 Splitting, after approve of a plan with 2–10 slices): the JSON is
+    `[{"id": "S-n", "title", "body", "depends_on": ["S-…"]}]`; `body` is the slice's task lines, the `AC-n`
+    they cover and the link to the parent's artifacts. It creates each missing child (no labels; it adds
+    "Part of #<n>.", "Blocked by #….", and dante's child marker), links sub-issues and "blocked by", and prints
+    `{"children": {"S-n": <number>}, "deviations": [<refused links>]}`. Safe to repeat.
+  - `links` prints `{"parent", "slice", "blocked_by": [{"number", "state"}]}` for this issue: the API, else
+    dante's own marker and "Blocked by" line (a marker in a body not written by dante never counts).
   - `close` closes the issue as completed (only at a `chore` audit's end); prints `closed`, or `exists` when it
     already was.
   - `pr-state` prints `<none|open|merged|closed> <number or ->` for the newest PR from this repository's own
