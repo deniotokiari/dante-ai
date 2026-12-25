@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [.claude-plugin/, skills/, agents/, commands/, templates/, evals/, scripts/, .github/, .claude/skills/dante-audit/]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # dante-ai — Design
@@ -823,18 +823,21 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   - else `gh release create v<ver> --target <merge_sha> --title v<ver> --notes-file <body>` (front-matter
     stripped; `--prerelease` for a SemVer pre-release);
   - with `publish_workflow:`, `gh workflow run <file> --ref v<ver>` (a `GITHUB_TOKEN` release starts no
-    workflow, but a `workflow_dispatch` does: `SP-22`). If an older caller without `actions: write` would
-    fail at startup (`SP-39`), the job doesn't dispatch in 5(a): the key stays in the contract, and the
+    workflow, but a `workflow_dispatch` does: `SP-22`). A caller without `actions: write` fails at
+    startup when a job asks for it (`SP-39`), so the job doesn't dispatch in 5(a): the key stays in the contract, and the
     `merged` comment gives the exact `gh workflow run <file> --ref v<ver>` command for a human. Dispatching
     from the job then waits for a `caller_version` bump that is made for another reason.
   Outputs `released` (url or `none`), `error` and `note` (the lines the `merged` comment adds) for the `merged`
   job. Permissions: `contents: write`, `pull-requests: read`. Release PRs are always merged by a human (5.12).
   The tag lands on the merge commit, whose tree is the release PR's head only if the PR was up to date with
   the default branch; the release PR's checks ran on its head (A14, C4: accepted, 5.11).
-- **Permissions block:** `contents: write`, `issues: write`, `pull-requests: write`, `id-token: write`,
-  `actions: write` (`SP-9`). Declared in the caller (a called workflow can only lower them);
-  `dante-run.yml` lowers each job to what it needs, and only `release-tag` keeps `actions: write`
-  (step 5(a): added to the caller template only if `SP-39` shows an older caller without it still runs).
+- **Permissions block:** `contents: write`, `issues: write`, `pull-requests: write`, `id-token: write`
+  (`SP-9`). Declared in the caller (a called workflow can only lower them);
+  `dante-run.yml` lowers each job to what it needs. The caller template grants no `actions: write` yet,
+  and no job asks for it: a job that asks for a permission the caller doesn't grant makes every run of that
+  caller fail at startup, with no job run (`SP-39`). So a dante-ai release never adds a job permission that
+  callers of the same `caller_version` don't grant; `actions: write` (the publish dispatch) comes with the
+  next `caller_version` bump.
 - **Optional Stitch** `[post-v0: step 8]`: `dante-run.yml` adds `--mcp-config` for `stitch` (http,
   `https://stitch.googleapis.com/mcp`, header `X-Goog-Api-Key` from the passed secret) only when that secret is
   non-empty, and allows `mcp__stitch__*`. No secret → no server.
@@ -1339,10 +1342,10 @@ scratch run.
 | SP-19 | The action reports usage (turns, cost) for `runs[]`, and where its execution log is | 5.5 `runs[]`, 5.6 `run` | tokens only / no cost line | 0 | yes (2026-12-22): the `execution_file` output's `result` item has `num_turns`, `duration_ms`, `total_cost_usd`; uploaded as an artifact |
 | SP-20 | The App token can resolve review threads (GraphQL `resolveReviewThread`) | 5.4, 5.2 gh-collab | threads stay open for the human | 0 | yes (2026-12-23, run 51201186120): `resolveReviewThread` works in-session; in GraphQL dante's comments have author login `claude`, `__typename: Bot` (no `[bot]` suffix) |
 | SP-21 | Turns, minutes and cost of one real `feature` run | §6 defaults | — (measured) | 0 | yes (2026-12-22, runs 51097037337, 51192288964): plan-only `quick-fix` 13 turns, 53 s, $0.17; full `feature` build 21 main-session turns, 2.3 min, $0.42; defaults `max_turns: 150`, `timeout_minutes: 55` (§6) |
-| SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | |
+| SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | partly (2026-12-25, sandbox run 51764213546): the `v0.1.1` tag and release made by `release-tag` started no workflow (the sandbox `ci.yml` runs on every `push`); the `gh workflow run` half waits for the dispatch (`SP-39`) |
 | SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
-| SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | |
-| SP-39 | A caller that grants no `actions: write` still runs every job of a `dante-run.yml` whose `release-tag` job asks for it (or every run fails at startup) | 5.6 Permissions, 5.11 Optional caller additions | leave the publish dispatch out; the notes list the command | 5(a) | |
+| SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | yes (2026-12-25): the sandbox caller pinned to dante-ai PR #14's head `72c282e` before its merge ran the whole release (sandbox #29, #30) |
+| SP-39 | A caller that grants no `actions: write` still runs every job of a `dante-run.yml` whose `release-tag` job asks for it (or every run fails at startup) | 5.6 Permissions, 5.11 Optional caller additions | leave the publish dispatch out; the notes list the command | 5(a) | no (2026-12-25, sandbox run 51765786543): `startup_failure`, no job ran → fallback taken; a release never adds a job permission the caller doesn't grant (5.6) |
 | SP-25 | A token for the separate gate job can `gh pr merge --auto --match-head-commit` | 5.6 Gate job | `GITHUB_TOKEN` with `pull-requests: write` (its merge push then doesn't trigger push workflows) | 7 | |
 | SP-26 | `--match-head-commit` holds at merge time, not only when arming; who the merge actor is | 5.12 | none in design: re-plan the gate | 7 | |
 | SP-27 | `gh pr merge --auto` on a branch with no requirements | 5.12 rule 5 | rule 5 already refuses | 7 | |
@@ -1371,6 +1374,9 @@ keeps it with its reason; QA lists its tests in `qa-report.md` and its return bl
 Resolved in step 3(a) (rev 10): C9 (`scripts/test_dante_resolve.py`, `scripts/test_dante_events.py` run in `ci.yml`).
 Partly resolved in step 3(b) (rev 11): A8 (a closed-unmerged PR now ends runs instead of acting; the
 `-r<n>` branch and stale labels remain).
+Resolved in step 5(a) (rev 15): F1 (the `merged` job, 5.6; sandbox 2026-12-25: #29/#30 got one "done: merged"
+comment with the release line and lost the stage label, a re-run posted nothing, and #31/#32 got the comment
+and label cleanup only).
 
 From the 2026-12-20 review (IDs from that review; `E-n` came up while restructuring the doc):
 
@@ -1384,7 +1390,6 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | A9 | the default branch moving after ready triggers nothing; strict up-to-date blocks armed auto-merge | step 7 |
 | A10 | a `chore` audit's end state (where `health.md` lives, does the issue close) | step 5(b) |
 | A12 | `runs[]` usage can't be written by the run itself; timed-out runs aren't counted | build (step 3) |
-| F1 | a merged PR whose `Closes #n` closes the issue leaves the stage label (`dante:in-review`) on the closed issue: nothing runs on a closed issue | step 5(a) (`merged` job, 5.6) |
 | F2 | a build past ~50 min stops at `timeout_minutes` (App token life, `SP-10`) and needs a human comment to continue | after dogfooding (split at the draft PR) |
 | F3 | live check a2 (a non-writer comment) has never run: no second account; covered by unit tests only | when a second account exists |
 | F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |

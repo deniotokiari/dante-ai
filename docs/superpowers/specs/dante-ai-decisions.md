@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [docs/superpowers/specs/dante-ai-design.md]
-updated: 2026-12-24
+updated: 2026-12-25
 ---
 
 # dante-ai — Decision log
@@ -223,3 +223,4 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Release with other asks | other changes go to `plan.md` as deferred | building them in the release PR (review covers the bump and CHANGELOG only) | builder |
 | Local release tag | dante never tags locally; issue runs leave it to the Actions job, `dante/local-*` prints the commands | a confirm-and-tag step in Done (local) (no merge commit exists yet, and it would race the Actions job) | builder (builder check) |
 | Publish dispatch if `SP-39` fails | `publish_workflow:` stays in the contract; the `merged` comment gives the dispatch command; the job dispatches after a later `caller_version` bump | dropping the key (removing it later is itself a contract change) | builder (builder check) |
+| No new job permission without a caller bump (`SP-39` result) | a dante-ai release never adds a job permission that callers of the same `caller_version` don't grant; `actions: write` waits for the next `caller_version` bump | asking for it in `release-tag` now (every older caller's runs fail at startup, sandbox run 51765786543) | probe (2026-12-25) |
