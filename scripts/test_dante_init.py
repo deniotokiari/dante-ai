@@ -90,8 +90,23 @@ class Dependabot(unittest.TestCase):
     def test_dependabot_inline_comments(self):
         text = 'version: 2\nupdates:\n  - package-ecosystem: "github-actions" # ci\n    directory: /\n'
         self.assertEqual(di.merge_dependabot(text, DEPENDABOT, False), (None, "existing-github-actions"))
-        text = "version: 2\nupdates:\n  - package-ecosystem: pip\n    allow:\n      - dependency-name: deniotokiari/dante-ai  # x\n"
+        text = 'version: 2\nupdates:\n  - package-ecosystem: pip\n    allow:\n      - dependency-name: "deniotokiari/dante-ai/*"  # x\n'
         self.assertEqual(di.merge_dependabot(text, DEPENDABOT, False), (None, "present"))
+
+    def test_dependabot_old_name_renamed(self):
+        # v0.1.0/v0.2.0 installed the bare name, which matches no dependency: init rewrites it in place.
+        text = ("version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n"
+                "    allow:\n      - dependency-name: deniotokiari/dante-ai  # x\n"
+                "    ignore:\n      - dependency-name: 'deniotokiari/dante-ai'\n"
+                '        update-types: ["version-update:semver-major"]\n'
+                "      - dependency-name: deniotokiari/dante-ai-other\n")
+        new, outcome = di.merge_dependabot(text, DEPENDABOT, False)
+        self.assertEqual(outcome, "renamed")
+        self.assertEqual(new, text.replace("dependency-name: deniotokiari/dante-ai  # x",
+                                           'dependency-name: "deniotokiari/dante-ai/*"  # x')
+                         .replace("dependency-name: 'deniotokiari/dante-ai'\n",
+                                  'dependency-name: "deniotokiari/dante-ai/*"\n'))
+        self.assertEqual(di.merge_dependabot(new, DEPENDABOT, False), (None, "present"))
 
     def test_dependabot_renovate(self):
         self.assertEqual(di.merge_dependabot(None, DEPENDABOT, True), (None, "renovate"))
@@ -108,7 +123,7 @@ class Dependabot(unittest.TestCase):
         self.assertTrue(new.startswith(head.rstrip("\n") + "\n"))
         self.assertTrue(new.endswith("\n" + tail))
         self.assertIn("\n    - package-ecosystem: github-actions\n      directory: /\n", new)
-        self.assertIn("\n        - dependency-name: deniotokiari/dante-ai\n", new)
+        self.assertIn('\n        - dependency-name: "deniotokiari/dante-ai/*"\n', new)
 
     def test_dependabot_comment_before_next_key(self):
         head = ("version: 2\nupdates:\n  - package-ecosystem: pip\n    directory: /\n"

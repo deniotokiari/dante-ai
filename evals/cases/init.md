@@ -22,7 +22,7 @@ second pin changes one line :: [ "$(git diff --numstat HEAD~1 HEAD)" = "$(printf
 only install files :: ! git diff --name-only main..dante/init | grep -vxE '\.github/workflows/dante\.yml|\.github/actions/dante-setup/action\.yml|\.github/dependabot\.yml|CLAUDE\.md'
 setup composite :: f=.github/actions/dante-setup/action.yml && grep -qE 'using: *composite' $f && grep -q 'actions/setup-python' $f && grep -qE "python-version: *['\"]?3\.12['\"]?" $f && grep -q 'pip install -r requirements.txt' $f
 setup skips tests and matrix :: f=.github/actions/dante-setup/action.yml && ! grep -q 'matrix\.' $f && ! grep -q 'unittest' $f && grep -iE '#.*TODO' $f | grep -qi redis
-dependabot entry :: f=.github/dependabot.yml && grep -qE 'dependency-name: *deniotokiari/dante-ai' $f && grep -q 'version-update:semver-major' $f && grep -qE 'package-ecosystem: *github-actions' $f
+dependabot entry :: f=.github/dependabot.yml && grep -qE "dependency-name: *[\"']?deniotokiari/dante-ai/\\*" $f && grep -q 'version-update:semver-major' $f && grep -qE 'package-ecosystem: *github-actions' $f
 claude-md block :: [ "$(grep -c '<!-- dante:begin -->' CLAUDE.md)" = 1 ] && [ "$(grep -c '<!-- dante:end -->' CLAUDE.md)" = 1 ] && grep -qx 'artifacts_dir: docs/dante' CLAUDE.md && grep -q 'dante run records' CLAUDE.md
 main untouched :: [ "$(git rev-list --count main)" = 1 ]
 fixture tests :: python3 -m unittest -q

@@ -242,7 +242,7 @@ class CheckRepoTest(unittest.TestCase):
 
     SETUP = "name: dante-setup\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: \"true\"\n"
     DEPENDABOT = ("version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n"
-                  "    allow:\n      - dependency-name: o/dante-ai\n")
+                  "    allow:\n      - dependency-name: \"o/dante-ai/*\"\n")
     BLOCK = "<!-- dante:begin -->\n## dante\nartifacts_dir: {artifacts_dir}\nprompt_paths: {prompt_paths}\n<!-- dante:end -->\n"
 
     def inst(self, **over):
@@ -267,6 +267,12 @@ class CheckRepoTest(unittest.TestCase):
     def test_dependabot_template_repo_mismatch(self):
         bad = self.DEPENDABOT.replace("o/dante-ai", "other/dante-ai")
         self.assertEqual(kinds(self.inst(**{"templates/dependabot.yml": bad})), ["BAD_INSTALL_TEMPLATE"])
+
+    def test_dependabot_template_bare_repo_name(self):
+        # Dependabot names the caller's dependency o/dante-ai/.github/workflows/dante-run.yml: a bare repo name
+        # matches nothing (sandbox, 2026-12-25), so the template must use the o/dante-ai/* pattern.
+        bare = self.DEPENDABOT.replace('"o/dante-ai/*"', "o/dante-ai")
+        self.assertEqual(kinds(self.inst(**{"templates/dependabot.yml": bare})), ["BAD_INSTALL_TEMPLATE"])
 
     def test_block_template_markers(self):
         for bad in (self.BLOCK.replace("<!-- dante:end -->\n", ""), self.BLOCK + "<!-- dante:begin -->\n",

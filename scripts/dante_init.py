@@ -114,9 +114,14 @@ def merge_dependabot(text, template, renovate):
         return None, "renovate"
     if text is None:
         return template, "created"
-    repo = re.search(r"dependency-name:\s*(\S+)", template).group(1)
-    if re.search(r"(?m)^\s*-?\s*dependency-name:\s*['\"]?" + re.escape(repo) + r"['\"]?\s*(#.*)?$", text):
+    glob = re.search(r"dependency-name:\s*(\S+)", template).group(1).strip("'\"")
+    if re.search(r"(?m)^\s*-?\s*dependency-name:\s*['\"]?" + re.escape(glob) + r"['\"]?\s*(#.*)?$", text):
         return None, "present"
+    # Before v0.2.1 the entry named the bare repo, which matches no dependency (Dependabot names it
+    # <repo>/.github/workflows/dante-run.yml): rewrite those names in place.
+    bare = re.compile(r"(?m)^(\s*-?\s*dependency-name:\s*)(['\"]?)" + re.escape(glob[:-2]) + r"\2(?=\s*(#.*)?$)")
+    if bare.search(text):
+        return bare.sub(lambda m: m.group(1) + '"' + glob + '"', text), "renamed"
     if re.search(r"(?m)^\s*-?\s*package-ecosystem:\s*['\"]?github-actions['\"]?\s*(#.*)?$", text):
         return None, "existing-github-actions"
     lines = text.split("\n")

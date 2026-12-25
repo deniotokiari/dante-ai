@@ -877,7 +877,9 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
    - writes on branch `dante/init` and opens a PR with: the caller `.github/workflows/dante.yml` (`uses:`
      pinned to the release commit SHA of the running plugin version, `# vX.Y.Z` comment, `automerge: off`);
      `.github/actions/dante-setup/action.yml`; a `github-actions` entry in `.github/dependabot.yml` limited to
-     `<owner>/dante-ai` via `allow:`, ignoring major updates (added only if missing; existing Renovate config → left alone, noted in the
+     `<owner>/dante-ai/*` via `allow:` (Dependabot names the dependency
+     `<owner>/dante-ai/.github/workflows/dante-run.yml`; a bare `<owner>/dante-ai` matches nothing, `SP-15`),
+     ignoring major updates (added only if missing; a bare-name entry from before v0.2.1 is rewritten in place; existing Renovate config → left alone, noted in the
      PR body);
    - adds/updates the CLAUDE.md block between `<!-- dante:begin -->` / `<!-- dante:end -->` (includes the
      old-run-folders rule, `artifacts_dir:` and `prompt_paths:`, 5.2);
@@ -1023,7 +1025,8 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   only when an older caller would break.
 - **Upgrades:** within a major, Dependabot opens a PR bumping the caller's SHA and `# vX.Y.Z` comment, with the
   release notes in its body; a human merges it (workflow files never auto-merge; projects that auto-merge
-  Dependabot PRs must exclude dante-ai). Across majors, re-run `/dante:init` locally; the Dependabot entry ignores majors. If
+  Dependabot PRs must exclude dante-ai). Dependabot's default cooldown holds a new release back 3 days, so targets
+  get it about 3 days after it's cut (`SP-15`); dante-ai's own `dependabot.yml` excludes itself. Across majors, re-run `/dante:init` locally; the Dependabot entry ignores majors. If
   a major bump is merged anyway, the next run fails fast via `caller_version`.
 - **Release notes:** each GitHub Release and `CHANGELOG.md` entry has an `Upgrade notes` section: "none", or
   the exact steps, and a `Rollback` line (usually "revert the Dependabot PR"; for a major, re-run the previous
@@ -1335,7 +1338,7 @@ scratch run.
 | SP-12 | `claude-code-action` loads the plugin from the checkout and runs `/dante:run` from `prompt:` | 5.6 `run` | none: re-plan | 0 | yes (2026-12-22, run 51097037337): `prompt: /dante:run #<n>`, `claude_args: --plugin-dir $RUNNER_TEMP/dante-plugin --max-turns <n>`; the orchestrator planned, committed and pushed `dante/<n>` |
 | SP-13 | `needs.resolve.outputs` works in job-level `concurrency` | 5.6 Concurrency | none in design: re-plan the grouping | 0 | yes (2026-12-22, runs 51096995191/51097018289): two runs of one id serialize |
 | SP-14 | Settings, `.mcp.json` or `CLAUDE.md` reload after a mid-run `git checkout` | 5.6 Config from the branch | if they do: load settings only from plugin and user scope | 0 | no reload (2026-12-22, run 51097045697): after a mid-run checkout the branch's `CLAUDE.md` was not in context |
-| SP-15 | Dependabot bumps a SHA-pinned reusable-workflow `uses:` and its `# vX.Y.Z` comment, and the `allow:` name for it | 5.11 Upgrades | none in design: re-plan upgrades | 0 (confirmed in 5) | |
+| SP-15 | Dependabot bumps a SHA-pinned reusable-workflow `uses:` and its `# vX.Y.Z` comment, and the `allow:` name for it | 5.11 Upgrades | none in design: re-plan upgrades | 0 (confirmed in 5) | yes (2026-12-25): dante-ai #18 bumped the SHA and the comment `# v0.1.0` → `# v0.2.0`. The dependency name is `<owner>/dante-ai/.github/workflows/dante-run.yml`: `allow: deniotokiari/dante-ai` matched nothing (sandbox: "Found no dependencies to update after filtering allowed updates"), `"deniotokiari/dante-ai/*"` works (sandbox #39). The default cooldown is 3 days ("All versions are in cooldown period") |
 | SP-16 | A reply in an existing review thread fires `pull_request_review` | 5.6 Triggers | add `pull_request_review_comment: [created]` | 0 | yes (2026-12-23, run 51201077269): a reply creates a `COMMENTED` review with an empty body and fires `pull_request_review`; no trigger change |
 | SP-17 | App-token pushes satisfy "require signed commits" | 5.8 init warnings | init warns (it already does) | 0 | |
 | SP-18 | `claude plugin eval` runs multi-invocation cases (resume, scripted replies) with mechanical checks | 5.9 Runner | `evals/run.sh` | 0 || no (2026-12-21, `claude` 2.1.353): one prompt per case; `context.history_file` resumes a recorded transcript, not state across fresh sessions → `evals/run.sh` |
@@ -1376,7 +1379,7 @@ Partly resolved in step 3(b) (rev 11): A8 (a closed-unmerged PR now ends runs in
 `-r<n>` branch and stale labels remain).
 Resolved in step 5(a) (rev 15): F1 (the `merged` job, 5.6; sandbox 2026-12-25: #29/#30 got one "done: merged"
 comment with the release line and lost the stage label, a re-run posted nothing, and #31/#32 got the comment
-and label cleanup only).
+and label cleanup only), and F7 (`SP-15`: the bump works once the `allow:` name is `<owner>/dante-ai/*`, fixed in v0.2.1).
 
 From the 2026-12-20 review (IDs from that review; `E-n` came up while restructuring the doc):
 
@@ -1395,7 +1398,6 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |
 | F5 | change vs reply-only at `in-review` is the model's judgement; a remark misread as a change costs one fix round, a change misread as a remark gets a reply only | evals for Actions mode (D1) |
 | F6 | on a PR event the action skips itself when the caller workflow in the PR's merge commit differs from the default branch's (seen right after a caller re-pin); the job stays green and nothing is posted | a check step after the action: no execution log → post "run skipped; comment to retry" |
-| F7 | the Dependabot bump of the caller (dependency name `deniotokiari/dante-ai`, SHA and `# vX.Y.Z` comment) is unverified: Dependabot only bumps to a newer tag, and `v0.1.0` is the first | at the next release |
 | F8 | fixed (step 4): a review round writes a `pending` line per thread before DEV; Done (Actions) replies in any thread still `pending`; `reply` is idempotent per event, so the sweep never double-replies | — |
 | F9 | mitigated (step 4): every role agent says its hand-back message is the whole return block, never a placeholder (`check_repo.py` `AGENT_RESULT`); a placeholder still stops the run with `retry` | if seen again: the orchestrator reads the subagent's output file |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |
