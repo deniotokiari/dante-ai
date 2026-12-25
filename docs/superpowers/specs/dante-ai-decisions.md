@@ -242,3 +242,16 @@ and the rows marked `builder` came up during the build and await the user's revi
 | `<dir>ci/` (builder check) | counts as a change outside `<dir>` for the Draft PR, staleness and human-commit rules | treating proposals as run records (a `ci` chore would never get a PR) | Claude |
 | Marked breaking (builder check) | `released_caller_version` in `caller_contract.json`; while behind, the newest CHANGELOG section's Upgrade notes name `/dante:init` | reading the contract at the last tag (a git dependency in `check_repo.py`) | Claude |
 | Plan changes after approve (builder check) | the orchestrator writes them: a `deferred:` result field, and a DEV task appended from a "fix them" answer; no new plan gate | DEVOPS writing `plan.md` (outside its write limit); re-opening the gate (the human already chose) | Claude |
+
+**Rev 17 decisions** (step 5(c) design, product and splitting, 2026-12-25; the user asked Claude to make these calls):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Product vs feature | `product` = from scratch (no source yet, or a new standalone component); same planning roles as `feature`; setup tasks first (DEV skeleton, then DEVOPS CI); `feature` ↔ `product` override | a separate DEVOPS "setup" mode (CI for a test command that doesn't exist yet would not run locally, against the `ci` mode's rule) | Claude |
+| Context refresh in product | after every task, not only DEVOPS | after DEVOPS only (the skeleton task creates the stack before any DEVOPS task) | Claude |
+| Child plan | the orchestrator copies the slice's task lines and covered `AC-n` from the parent; no planning roles; feedback revises `plan.md`, a scope change escalates to a `feature` run | SA re-planning each child (re-derives what the parent's plan gate approved, costs a full SA run) | Claude |
+| Split parent end state | `stage: done` and `children:` committed, checklist comment, label removed, issue left open | closing the parent (children are still open); a `split` stage (a new label for a state nothing acts on) | Claude |
+| Blocker override | a writer comment `/dante start` after the "blocked" notice | any writer reply (a question to dante would start the build) | Claude |
+| Link fallback | dante's marker and a "Blocked by #…" line in every child body, so the API links are a convenience (`SP-23`) | requiring the APIs (a token without sub-issue rights would block splitting) | Claude |
+| Local splitting | no sub-issues; one run builds every slice in `depends on:` order | separate local runs per slice (no issue numbers to link) | Claude |
+| Product and split evals | `product` (an empty fixture, full build) and `split-plan` (plan only); the GitHub half of splitting is checked in the sandbox | a split eval with fake issues (the runner has no GitHub) | Claude |

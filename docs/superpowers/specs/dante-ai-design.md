@@ -6,7 +6,7 @@ updated: 2026-12-25
 
 # dante-ai — Design
 
-Status: active, rev 16 · Date: 2026-12-25 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 17 · Date: 2026-12-25 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -551,7 +551,7 @@ decline is never declined again for the same reason.
 |---|---|---|---|
 | `quick-fix` | typo, small bug, config tweak | orchestrator writes `plan.md` | DEV → QA → REVIEW |
 | `feature` | new endpoint, new screen | PO → BA → (UI/UX if UI) → SA | DEV → QA → REVIEW |
-| `product` `[post-v0: step 5]` | new app/system from scratch | PO → BA → (UI/UX if UI) → SA | DEVOPS (setup) → DEV → QA → REVIEW, or split |
+| `product` `[post-v0: step 5(c)]` | new app, service or library from scratch | PO → BA → (UI/UX if UI) → SA | DEV (skeleton) → DEVOPS (CI setup) → DEV → QA → REVIEW, or split |
 | `release` `[post-v0: step 5(a)]` | "release v1.2" | orchestrator writes `plan.md` | DEVOPS phase 1 → REVIEW → release PR (phase 2 on merge) |
 | `chore` `[post-v0: step 5(b)]` | add CI, upgrade deps, audit | orchestrator writes `plan.md` (audit: no plan) | ci → DEVOPS → QA → REVIEW · deps → DEVOPS bump, DEV fixes breakage → QA → REVIEW · audit → DEVOPS report-only (no plan gate, QA, review or PR) |
 
@@ -624,17 +624,48 @@ decline is never declined again for the same reason.
   `project-context` in mode `refresh` rewrites `project.md` (stack, commands, CI and setup) and the
   orchestrator commits it (`dante(<id>): project refresh`). This holds in every pipeline, not only `chore`.
 
-**Splitting large intakes** `[post-v0: step 5]` (user decision: children unlabeled): `sa-tasks` slices are part of the parent's
-plan. After `/dante approve`, the orchestrator creates the sub-issues **without** the `dante` label, each
-listing its slice and linking `docs/dante/<parent>/`; the parent issue gets a checklist and its run ends (a human closes it when the children are done). A
-human adds `dante` to each child when they want it to start; each passes its own plan gate. Child branches
-start from `dante/<parent>` (which holds only the parent's docs commits), so the parent's artifacts land with
-the first child that merges. A child's `status.md` records `parent`, and the parent's `requirements.md` /
-`architecture.md` are fixed input (SA adds tasks and only new ADRs). Each sub-issue gets GitHub "blocked by"
-links from its slice's `depends on:`; the orchestrator refuses to start a child whose blockers are still open
-(says so in a comment; a writer's reply overrides). A child's first run merges the default branch into its branch before planning, so it
-plans against the merged code of the slices it depends on. Locally, slices are run one by one with
-`/dante:run`.
+**Product pipeline** `[post-v0: step 5(c)]`:
+- **Classify:** a new app, service, CLI or library built from scratch: the repo has no source yet, or the
+  intake asks for a new standalone component. A new behavior in an existing product is `feature`. Override at
+  the plan gate: `feature` ↔ `product` (same roles; only the setup rules below differ).
+- **Planning:** as `feature` (PO with MoSCoW, BA, UI/UX if UI, SA). SA writes the stack ADR when the repo has
+  no source (5.2 SA), confirmed at the plan gate. `sa-tasks` orders the setup tasks first: `T-1 owner: dev` the
+  project skeleton (manifest, entry point, one passing test, the test command in `README.md`), then, when the
+  facts list no CI, `T-2 owner: devops` CI that runs that test command (`devops-ci` mode `ci`; in Actions a
+  proposal under `<dir>ci/`), then the feature tasks.
+- **Build:** as `feature`. Context refresh (5.3 Chore pipeline) runs after **every** task in `product`, so
+  `project.md` gains the stack and commands the skeleton created before later roles read them.
+
+**Splitting large intakes** `[post-v0: step 5(c)]` (user decision: children unlabeled): in `feature` and
+`product`, when `tasks.md` has a `## Slices` section with two or more slices (`sa-tasks`: more than ~8 tasks or
+more than one independently releasable slice), the plan lists them (`S-n`, title, tasks, `depends on:`) and the
+plan gate covers the split.
+- **Actions, on `/dante approve`:** the orchestrator commits the planning artifacts on `dante/<parent>` and
+  runs `gh_ops.py split` with the slices: one issue per slice, **without** the `dante` label, title
+  `<parent title> — S-n <slice title>`, body = the slice's tasks, the `AC-n` they cover, a link to
+  `docs/dante/<parent>/` on `dante/<parent>`, a "Blocked by #…" line, and the marker
+  `<!-- dante:child:<parent>:S-n -->`. Each becomes a sub-issue of the parent, with GitHub "blocked by" links
+  from `depends on:`. Idempotent: a slice whose marked child already exists is not created again. If the
+  sub-issue or dependency API refuses (`SP-23`), the body lines stay the only links and a Deviations line says
+  so. Then `plan.md` `## Slices` records each child's number, `status.md` gets `children:` and
+  `stage: done` (committed: the parent has no PR), the parent gets a checklist comment (`- [ ] #<child> S-n
+  <title>`, "add the `dante` label to a child to start it"), the stage label is removed, and the run ends.
+  The parent stays open; a human closes it when the children are done.
+- **A child run** starts when a human adds `dante`. Its parent comes from `gh_ops.py links` (the sub-issue
+  parent, else the marker in its body, written by dante). **Blockers:** if a "blocked by" issue (API, else
+  the body line) is still open at the first run, the orchestrator posts "blocked by #… (open); comment
+  `/dante start` to start anyway" (`status` marker `blocked`) and ends with no branch; a later writer comment
+  `/dante start` starts it. **Plan:** no planning roles (`skipped: po, ba, uiux, sa: slice S-n of #<parent>`);
+  the orchestrator writes `intake.md` (the slice, linking the parent) and `plan.md` from the parent's
+  artifacts: the slice's task lines copied verbatim (same `T-n`, unticked), the `AC-n` lines they cover copied
+  from the parent's `requirements.md`, the parent's pipeline. `status.md` records `parent` and `slice`.
+  **Branch:** `dante/<child>` from `origin/dante/<parent>`, then a sync merge of the default branch, so the
+  plan is against the merged code of the slices it depends on, and the parent's artifacts land with the first
+  child that merges. The parent's `requirements.md` and `architecture.md` are fixed input for DEV, QA and
+  REVIEWER (read from `<root>/<parent>/`). Plan feedback revises the child's `plan.md`; a scope change is an
+  `escalate` to a `feature` run for the child alone. Each child passes its own plan gate and review.
+- **Locally:** no sub-issues. After `/dante:approve` the run builds every slice in `depends on:` order on one
+  branch (Walk tasks takes the tasks slice by slice).
 
 ### 5.4 Human gates
 
@@ -693,6 +724,8 @@ plans against the merged code of the slices it depends on. Locally, slices are r
   question table `Q-n | from | to | question | answer | status`, deviations log. Readers tolerate missing
   optional fields. `chore_kind` (`ci | deps | audit`, for `chore`) `[post-v0: step 5(b)]`. `done` is derived from GitHub (merged PR), not committed (a `chore` audit, which has no PR, commits it): merges happen outside runs, so the
   `status.md` that lands on main shows `in-review`, and the gate's last result is in its PR comment.
+- `parent`, `slice` (`S-n`) for a child run and `children` (`S-n #<n>, …`) for a split parent
+  `[post-v0: step 5(c)]`; a split parent, like an audit, commits `stage: done`.
 - **Labels** mirror the stage: `dante` (opt-in), `dante:needs-input`, `dante:awaiting-approval`,
   `dante:building`, `dante:in-review`. At most one stage label at a time (`planning` and `done` have none), rewritten from `status.md` each run.
   Removing `dante` stops the run: later events skip (job `if:`). The `unlabeled` event itself, from a writer,
@@ -1267,7 +1300,10 @@ id, created_at, author, body, writer, command}]}`; a `review` event also has `st
 `path`, `line`, `review_id` and `in_reply_to` (the thread's root comment). `gh_ops.py` ops: `post`, `label`,
 `ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`,
 `merged` `[post-v0: step 5(a)]` (`--issue`, `--pr`, `--note-file`: the `release-tag` job's note), `close`
-`[post-v0: step 5(b)]` (`--issue`; closes it as completed, a no-op when closed; a `chore` audit's end).
+`[post-v0: step 5(b)]` (`--issue`; closes it as completed, a no-op when closed; a `chore` audit's end),
+`split` `[post-v0: step 5(c)]` (`--issue`, `--slices-file`: JSON `[{id, title, body, depends_on}]`; creates the
+missing children, links them, prints `{S-n: number}`) and `links` (`--issue`; prints `{parent, blocked_by:
+[{number, state}]}`, from the API, else from dante's body marker and "Blocked by" line).
 `reply` answers one event once: `--issue`, `--event-id`, and the marker `<!-- dante:reply:<issue>:<event id> -->`.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
@@ -1374,7 +1410,17 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
    orchestrator (classify, plan, audit end state, context refresh), `project-context` mode `refresh`,
    `gh_ops.py close`, `check_repo.py` `CALLER_PERMISSIONS` / `CALLER_CONTRACT` with
    `scripts/caller_contract.json`, and the `chore-ci` and `chore-audit` eval cases;
-   (c) **product + splitting:** DEVOPS setup, sub-issues and "blocked by" (`SP-23`, D2).
+   (c) **product + splitting:** the `product` pipeline (classify, setup tasks, context refresh per task),
+   splitting in `feature` and `product` (`gh_ops.py split` and `links`, child runs, blockers), the `product`
+   and `split-plan` eval cases (`SP-23`, D2).
+   **Done when (c):**
+   - the unit tests for `gh_ops.py split` and `links` pass in `ci.yml`;
+   - the `product` eval case passes (an empty fixture ends at `in-review` with a stack ADR, a skeleton task
+     before a devops CI task, a passing test suite, QA PASS and `review.md`); the `split-plan` case passes (a
+     two-part intake gets a plan with two slices and `depends on:`); the other cases still pass;
+   - in the sandbox: a two-slice issue is approved, gets two unlabeled sub-issues with a "blocked by" link and a
+     checklist, and ends with `stage: done`; the blocked child refuses to start while its blocker is open;
+     the first child reaches a ready PR from `dante/<parent>` with the parent's artifacts.
    **Done when (b):** met 2026-12-25 (dante-ai PR #24: unit tests in `ci.yml`, all eval cases PASS; sandbox:
    `ci` #45 → PR #47 with `.dante/45/ci/workflows/ci.yml`, moved by a human commit that re-ran QA and the
    review, merged; `deps` #46 → PR #48, `requests` 2.31.0 → 2.34.2 within its major, merged; audit #44
@@ -1446,7 +1492,7 @@ scratch run.
 | SP-20 | The App token can resolve review threads (GraphQL `resolveReviewThread`) | 5.4, 5.2 gh-collab | threads stay open for the human | 0 | yes (2026-12-23, run 51201186120): `resolveReviewThread` works in-session; in GraphQL dante's comments have author login `claude`, `__typename: Bot` (no `[bot]` suffix) |
 | SP-21 | Turns, minutes and cost of one real `feature` run | §6 defaults | — (measured) | 0 | yes (2026-12-22, runs 51097037337, 51192288964): plan-only `quick-fix` 13 turns, 53 s, $0.17; full `feature` build 21 main-session turns, 2.3 min, $0.42; defaults `max_turns: 150`, `timeout_minutes: 55` (§6) |
 | SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | partly (2026-12-25, sandbox run 51764213546): the `v0.1.1` tag and release made by `release-tag` started no workflow (the sandbox `ci.yml` runs on every `push`); the `gh workflow run` half waits for the dispatch (`SP-39`) |
-| SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
+| SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | links only in issue bodies (dante's marker and "Blocked by" line) | 5(c) | partly (2026-12-25, sandbox #49–#51, a user token): `POST issues/{n}/sub_issues {sub_issue_id}`, `GET …/sub_issues`, `GET issues/{n}/parent`, `POST issues/{n}/dependencies/blocked_by {issue_id}` and `GET …/blocked_by` (with `state`) work; ids, not numbers. The App token is checked in the 5(c) sandbox run |
 | SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | yes (2026-12-25): the sandbox caller pinned to dante-ai PR #14's head `72c282e` before its merge ran the whole release (sandbox #29, #30) |
 | SP-40 | Auto mode in Actions allows a `deps` bump (`pip install -U …`, `npm install <pkg>@<v>`) and an audit tool (`pip-audit`, `npm audit`) | 5.2 DEVOPS Chores | `deps` and `audit` locally only; Actions declines them with "run it locally" | 5(b) | partly (2026-12-25, sandbox #44, #46, caller pinned to PR #24's head): `pip list --outdated` (exit 0) and the `deps` bump of a pin file ran in Actions; `pip-audit` is not on the runner, so the audit reported "not checked". An audit tool's run under auto mode is still unchecked (A18) |
 | SP-39 | A caller that grants no `actions: write` still runs every job of a `dante-run.yml` whose `release-tag` job asks for it (or every run fails at startup) | 5.6 Permissions, 5.11 Optional caller additions | leave the publish dispatch out; the notes list the command | 5(a) | no (2026-12-25, sandbox run 51765786543): `startup_failure`, no job ran → fallback taken; a release never adds a job permission the caller doesn't grant (5.6) |
