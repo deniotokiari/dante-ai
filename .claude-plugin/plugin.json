@@ -1,5 +1,5 @@
 {
   "name": "dante",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Runs a software-development lifecycle through roles (PO, BA, UI/UX, SA, DEV, DEVOPS, QA, REVIEWER), locally and in GitHub Actions."
 }

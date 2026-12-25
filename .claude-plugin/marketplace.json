@@ -10,7 +10,7 @@
       "source": {
         "source": "github",
         "repo": "deniotokiari/dante-ai",
-        "ref": "v0.2.0"
+        "ref": "v0.2.1"
       },
       "description": "Software-development lifecycle through roles, with human plan and PR gates."
     }
