@@ -161,6 +161,30 @@ class Labels(unittest.TestCase):
         self.assertTrue(w[1][2]["body"].endswith("<!-- dante:cleanup:5 -->"))
 
 
+class Close(unittest.TestCase):
+    """A chore audit's end (design 5.3 Chore pipeline, gap A10): the issue closes as completed, once."""
+
+    def test_close_open_issue(self):
+        gh = FakeGh({("GET", f"repos/{R}/issues/5"): {"state": "open"}})
+        self.assertEqual(g.close(gh, R, 5), "closed")
+        self.assertEqual(gh.writes(), [("PATCH", f"repos/{R}/issues/5", {"state": "closed", "state_reason": "completed"})])
+
+    def test_close_already_closed(self):
+        gh = FakeGh({("GET", f"repos/{R}/issues/5"): {"state": "closed"}})
+        self.assertEqual(g.close(gh, R, 5), "exists")
+        self.assertEqual(gh.writes(), [])
+
+    def test_close_cli(self):
+        from unittest import mock
+        gh = FakeGh({("GET", f"repos/{R}/issues/5"): {"state": "open"}})
+        env = {k: v for k, v in os.environ.items() if k != "DANTE_ID"}
+        env["GITHUB_ACTIONS"] = "true"
+        with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out:
+            rc = g.main(["close", "--repo", R, "--issue", "5"], run_gh=gh)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue().strip(), "closed")
+
+
 class Merged(unittest.TestCase):
     def routes(self, comments, labels=("dante", "dante:in-review")):
         return {("GET", f"repos/{R}/issues/5/labels"): [{"name": n} for n in labels],

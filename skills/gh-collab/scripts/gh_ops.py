@@ -16,6 +16,7 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
   gh_ops.py reply --repo R --pr N --comment-id C --body-file F
   gh_ops.py resolve-threads --repo R --pr N --issue I [--keep-head SHA]   (prints: <threads resolved>)
   gh_ops.py merged --repo R --issue N --pr P [--note-file F]   (prints: posted|exists; the `merged` job)
+  gh_ops.py close --repo R --issue N   (closes it as completed; prints: closed|exists; a chore audit's end)
 In an Actions run (DANTE_ID set) every op is pinned: --repo must be $GITHUB_REPOSITORY, --issue $DANTE_ID, and
 --pr a PR from this repository's own branch dante/$DANTE_ID.
   gh_ops.py push --repo R --issue N   (git push of dante/N, only from branch dante/N)
@@ -138,6 +139,15 @@ def merged(run_gh, repo, issue, pr, note=""):
     msg = text + "." + ("\n\n" + note.strip() if note.strip() else "")
     post(run_gh, repo, issue, "merged", str(int(issue)), msg)
     return {"posted": True}
+
+
+def close(run_gh, repo, issue):
+    """Close the issue as completed (a `chore` audit's end, design 5.3); `exists` when it is already closed."""
+    state = json.loads(_send(run_gh, "GET", f"repos/{repo}/issues/{int(issue)}") or "{}").get("state")
+    if state == "closed":
+        return "exists"
+    _send(run_gh, "PATCH", f"repos/{repo}/issues/{int(issue)}", {"state": "closed", "state_reason": "completed"})
+    return "closed"
 
 
 def _run_prs(run_gh, repo, issue):
@@ -326,7 +336,7 @@ def main(argv=None, run_gh=None, run_git=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state", "review-post",
-                 "reply", "resolve-threads", "push", "merged"):
+                 "reply", "resolve-threads", "push", "merged", "close"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
         if name in ("pr-ready", "review-post", "reply", "resolve-threads", "merged"):
@@ -412,6 +422,8 @@ def main(argv=None, run_gh=None, run_git=None):
                 with open(a.note_file, encoding="utf-8") as f:
                     note = f.read()
             print("posted" if merged(gh, a.repo, a.issue, a.pr, note)["posted"] else "exists")
+        elif a.cmd == "close":
+            print(close(gh, a.repo, a.issue))
         elif a.cmd == "ensure-dante":
             ensure_dante(gh, a.repo, a.issue)
         else:
