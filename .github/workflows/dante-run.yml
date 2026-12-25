@@ -41,6 +41,9 @@ jobs:
       run: ${{ steps.resolve.outputs.run }}
       id: ${{ steps.resolve.outputs.id }}
       cleanup: ${{ steps.resolve.outputs.cleanup }}
+      merged: ${{ steps.resolve.outputs.merged }}
+      pr: ${{ steps.resolve.outputs.pr }}
+      merge_sha: ${{ steps.resolve.outputs.merge_sha }}
     steps:
       - name: Caller version
         env:
@@ -199,3 +202,79 @@ jobs:
           path: ${{ steps.claude.outputs.execution_file }}
           retention-days: 7
           if-no-files-found: warn
+
+  # After a merged dante PR (design 5.6): tag and release v<version> when the run folder holds release-notes.md.
+  # Plain shell, GITHUB_TOKEN; files are read through `gh api` at the merge commit, so no target code runs.
+  release-tag:
+    needs: resolve
+    if: needs.resolve.outputs.merged == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read # the PR's file list: only a PR that changed release-notes.md releases
+    outputs:
+      released: ${{ steps.release.outputs.released }}
+      error: ${{ steps.release.outputs.error }}
+      note: ${{ steps.release.outputs.note }}
+    steps:
+      - name: Fetch the dante plugin at the pinned commit
+        env:
+          REPO: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          d="$RUNNER_TEMP/dante-plugin"
+          git init -q "$d"
+          git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git -C "$d" checkout -q FETCH_HEAD
+
+      - name: Release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ needs.resolve.outputs.id }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          SHA: ${{ needs.resolve.outputs.merge_sha }}
+        run: >-
+          python3 -I "$RUNNER_TEMP/dante-plugin/scripts/dante_release.py" --repo "$GITHUB_REPOSITORY"
+          --issue "$ID" --pr "$PR" --sha "$SHA" --note-out "$RUNNER_TEMP/dante-release-note.md"
+
+  # One "done: merged" comment and no stage label on the issue (gap F1), with the release-tag result.
+  merged:
+    needs: [resolve, release-tag]
+    if: always() && needs.resolve.outputs.merged == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: dante-${{ needs.resolve.outputs.id }}
+      cancel-in-progress: false
+    permissions:
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Fetch the dante plugin at the pinned commit
+        env:
+          REPO: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          d="$RUNNER_TEMP/dante-plugin"
+          git init -q "$d"
+          git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git -C "$d" checkout -q FETCH_HEAD
+
+      - name: Merged comment and labels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ needs.resolve.outputs.id }}
+          PR: ${{ needs.resolve.outputs.pr }}
+          NOTE: ${{ needs.release-tag.outputs.note }}
+          TAG_RESULT: ${{ needs.release-tag.result }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          f="$RUNNER_TEMP/dante-merged-note.md"
+          printf '%s\n' "$NOTE" > "$f"
+          if [ "$TAG_RESULT" != "success" ] && [ -z "$NOTE" ]; then
+            printf 'release tag job %s; see %s\n' "$TAG_RESULT" "$URL" > "$f"
+          fi
+          python3 -I "$RUNNER_TEMP/dante-plugin/skills/gh-collab/scripts/gh_ops.py" merged \
+            --repo "$GITHUB_REPOSITORY" --issue "$ID" --pr "$PR" --note-file "$f"

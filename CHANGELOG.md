@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Optional: re-run `/dante:init` to get release tagging and the "done: merged" comment (it adds the
+  `pull_request: closed` trigger to `.github/workflows/dante.yml`). Without it everything else works as before.
+
+### Added
+
+- The `release` pipeline (design step 5(a)): "release" intakes plan the next version from Conventional Commits
+  (`release_facts.py`), DEVOPS (`agents/devops.md`, `devops-release`) bumps the version files and writes the
+  CHANGELOG section and `release-notes.md`, and REVIEWER reviews it in release mode; there is no QA step.
+- `dante-run.yml`: after a merged dante PR, the `release-tag` job creates the tag and GitHub Release
+  `v<version>` at the merge commit when the run has `release-notes.md` (never re-tags), and the `merged` job
+  posts one "done: merged in #<pr>" comment and removes the stage labels (gap F1).
+- `check_repo.py`: on every run, the marketplace `ref` must be `v<plugin.json version>` and `CHANGELOG.md` must
+  have that version's section (gap C3).
+- dante-ai's release rules in `CLAUDE.md`; a `release` eval case.
+
 ### Fixed
 
 - `/dante:init`'s Dependabot merge keeps a column-0 comment with the top-level key below it (#11, built by dante

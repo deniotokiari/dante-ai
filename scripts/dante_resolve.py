@@ -2,7 +2,8 @@
 """dante `resolve` job (design 5.6): decide whether a GitHub event starts a dante run.
 
 Deterministic, no Claude. Checks the sender (bots and non-writers never run; fail closed), filters events,
-and works out the run id (the issue number). Writes `run=`, `id=` and `cleanup=` to $GITHUB_OUTPUT.
+and works out the run id (the issue number). Writes `run=`, `id=`, `cleanup=`, `merged=`, `pr=` and `merge_sha=`
+to $GITHUB_OUTPUT.
 
 Usage (in Actions): python3 -I dante_resolve.py
 Reads GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_REPOSITORY. Exit 0, or 2 on an unreadable event file.
@@ -16,6 +17,7 @@ import sys
 WRITER_ROLES = {"admin", "maintain", "write"}
 LOGIN_RE = re.compile(r"^[A-Za-z0-9_-]+(\[bot\])?$")  # `_`: Enterprise Managed User logins
 HEAD_RE = re.compile(r"^dante/([0-9]+)(-r[0-9]+)?$")
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def is_command(body):
@@ -26,8 +28,9 @@ def is_command(body):
     return first == "/dante" or (first.startswith("/dante") and first[6:7].isspace())
 
 
-def _result(run, id="", cleanup=False, reason=""):
-    return {"run": run, "id": id, "cleanup": cleanup, "reason": reason}
+def _result(run, id="", cleanup=False, reason="", merged=False, pr="", merge_sha=""):
+    return {"run": run, "id": id, "cleanup": cleanup, "merged": merged, "pr": pr, "merge_sha": merge_sha,
+            "reason": reason}
 
 
 def _writer(is_writer, login):
@@ -54,7 +57,7 @@ def decide(event_name, event, repo, is_writer, pr_head):
         return _result(False, reason="bot sender")
 
     def needs_writer(res):
-        if (res["run"] or res["cleanup"]) and not _writer(is_writer, snd.get("login", "")):
+        if (res["run"] or res["cleanup"] or res["merged"]) and not _writer(is_writer, snd.get("login", "")):
             return _result(False, reason="not a writer")
         return res
 
@@ -107,6 +110,23 @@ def decide(event_name, event, repo, is_writer, pr_head):
             return _result(False, reason=why)
         return needs_writer(_result(True, id_, reason="review on a dante PR"))
 
+    if event_name == "pull_request":
+        # Only a merged dante PR: the release-tag and merged jobs (design 5.6). A closed unmerged PR does nothing (A8).
+        pr = event.get("pull_request") or {}
+        if event.get("action") != "closed" or not pr.get("merged"):
+            return _result(False, reason="not a merged PR")
+        head = pr.get("head") or {}
+        m = HEAD_RE.match(head.get("ref") or "")
+        if not m:
+            return _result(False, reason="head is not dante/<n>")
+        if (head.get("repo") or {}).get("full_name") != repo:
+            return _result(False, reason="head is not in this repo")
+        sha = str(pr.get("merge_commit_sha") or "")
+        if not SHA_RE.match(sha):
+            return _result(False, reason="no merge commit")
+        return needs_writer(_result(False, m.group(1), reason="merged dante PR", merged=True,
+                                    pr=str(int(pr.get("number"))), merge_sha=sha))
+
     return _result(False, reason=f"event {event_name} is not handled")
 
 
@@ -146,7 +166,8 @@ def main():
         return 2
     res = decide(name, event, repo, lambda login: gh_is_writer(repo, login), lambda n: gh_pr_head(repo, n))
     lines = [f"run={'true' if res['run'] else 'false'}", f"id={res['id']}",
-             f"cleanup={'true' if res['cleanup'] else 'false'}"]
+             f"cleanup={'true' if res['cleanup'] else 'false'}",
+             f"merged={'true' if res['merged'] else 'false'}", f"pr={res['pr']}", f"merge_sha={res['merge_sha']}"]
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as f:

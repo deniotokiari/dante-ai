@@ -15,6 +15,7 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
                                                      (prints: <review id> posted|exists <inline count>)
   gh_ops.py reply --repo R --pr N --comment-id C --body-file F
   gh_ops.py resolve-threads --repo R --pr N --issue I [--keep-head SHA]   (prints: <threads resolved>)
+  gh_ops.py merged --repo R --issue N --pr P [--note-file F]   (prints: posted|exists; the `merged` job)
 In an Actions run (DANTE_ID set) every op is pinned: --repo must be $GITHUB_REPOSITORY, --issue $DANTE_ID, and
 --pr a PR from this repository's own branch dante/$DANTE_ID.
   gh_ops.py push --repo R --issue N   (git push of dante/N, only from branch dante/N)
@@ -38,7 +39,7 @@ LABELS = {
     "dante:in-review": "0e8a16",
 }
 STAGES = ("needs-input", "awaiting-approval", "building", "in-review")
-KINDS = ("plan", "questions", "status", "stopped", "cleanup")
+KINDS = ("plan", "questions", "status", "stopped", "cleanup", "merged")
 ID_RE = re.compile(r"^([0-9]+|local-[a-z0-9]+(-[a-z0-9]+)*)$")
 CLEANUP_TEXT = "dante stopped: the `dante` label was removed. The branch and any PR stay for a human; add the label again to resume."
 
@@ -118,6 +119,25 @@ def cleanup(run_gh, repo, issue):
         if n in LABELS and n != "dante":
             _delete_label(run_gh, repo, issue, n)
     return post(run_gh, repo, issue, "cleanup", str(int(issue)), CLEANUP_TEXT)
+
+
+def merged(run_gh, repo, issue, pr, note=""):
+    """After a merged dante PR (design 5.6 `merged` job, gap F1): remove the stage labels (`dante` stays) and post one
+    "done: merged in #<pr>." comment with the release note. The orchestrator's own PR-state exit posts the same text
+    as a `status` comment; whichever comes second posts nothing."""
+    for n in _issue_labels(run_gh, repo, issue):
+        if n in LABELS and n != "dante":
+            _delete_label(run_gh, repo, issue, n)
+    text = f"done: merged in #{int(pr)}"
+    marks = (marker("merged", str(int(issue))), marker("status", str(int(issue))))
+    for c in _get_list(run_gh, f"repos/{repo}/issues/{int(issue)}/comments?per_page=100"):
+        body = (c.get("body") or "").rstrip()
+        if (c.get("user") or {}).get("login") in SELF_LOGINS and body.endswith(marks) and \
+                re.search(re.escape(text) + r"(?![0-9])", body):
+            return {"posted": False}
+    msg = text + "." + ("\n\n" + note.strip() if note.strip() else "")
+    post(run_gh, repo, issue, "merged", str(int(issue)), msg)
+    return {"posted": True}
 
 
 def _run_prs(run_gh, repo, issue):
@@ -306,10 +326,10 @@ def main(argv=None, run_gh=None, run_git=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state", "review-post",
-                 "reply", "resolve-threads", "push"):
+                 "reply", "resolve-threads", "push", "merged"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
-        if name in ("pr-ready", "review-post", "reply", "resolve-threads"):
+        if name in ("pr-ready", "review-post", "reply", "resolve-threads", "merged"):
             s.add_argument("--pr", required=True, type=int)
         if name != "pr-ready":
             s.add_argument("--issue", required=True, type=int)
@@ -319,6 +339,8 @@ def main(argv=None, run_gh=None, run_git=None):
             s.add_argument("--comments-file")
         if name == "resolve-threads":
             s.add_argument("--keep-head")
+        if name == "merged":
+            s.add_argument("--note-file")
         if name == "reply":
             s.add_argument("--comment-id", required=True, type=int)
             s.add_argument("--event-id", required=True, type=int)
@@ -384,6 +406,12 @@ def main(argv=None, run_gh=None, run_git=None):
         elif a.cmd == "pr-state":
             state, number = pr_state(gh, a.repo, a.issue)
             print(state, number if number is not None else "-")
+        elif a.cmd == "merged":
+            note = ""
+            if a.note_file:
+                with open(a.note_file, encoding="utf-8") as f:
+                    note = f.read()
+            print("posted" if merged(gh, a.repo, a.issue, a.pr, note)["posted"] else "exists")
         elif a.cmd == "ensure-dante":
             ensure_dante(gh, a.repo, a.issue)
         else:

@@ -16,8 +16,9 @@ RESULT = ("Your final message must end with this block.\n\n```dante-result\nresu
           "If you hand back through a tool, its message is that block, never a placeholder.\n")
 BASE = {
     ".claude-plugin/plugin.json": json.dumps({"name": "dante", "version": "0.1.0"}),
-    ".claude-plugin/marketplace.json": json.dumps(
-        {"name": "dante-ai", "owner": {"name": "x"}, "plugins": [{"name": "dante", "source": "./"}]}),
+    ".claude-plugin/marketplace.json": json.dumps({"name": "dante-ai", "owner": {"name": "x"}, "plugins": [
+        {"name": "dante", "source": {"source": "github", "repo": "o/dante-ai", "ref": "v0.1.0"}}]}),
+    "CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-24\n",
     "skills/x/SKILL.md": "---\nname: x\ndescription: Use only in dante runs.\n---\nbody\n",
     "agents/dev.md": "---\nname: dev\ndescription: d\ntools: Read, Bash\nmodel: inherit\nskills: x\n---\n" + RESULT,
     "commands/run.md": "---\ndescription: run\n---\nbody\n",
@@ -111,13 +112,39 @@ class CheckRepoTest(unittest.TestCase):
         pinned = json.dumps({"name": "dante-ai", "owner": {"name": "x"}, "plugins": [
             {"name": "dante", "source": {"source": "url", "url": "u", "ref": "v0.2.0"}}]})
         f = check(make_repo({".claude-plugin/marketplace.json": pinned}), "v0.2.0")
-        self.assertEqual(kinds(f), ["VERSION_TAG"])
+        self.assertEqual(kinds(f), ["PIN_VERSION", "VERSION_TAG"])
 
     def test_tag_requires_marketplace_pin(self):
-        self.assertEqual(kinds(check(make_repo({}), "v0.1.0")), ["PIN_TAG"])
+        local = json.dumps({"name": "dante-ai", "owner": {"name": "x"}, "plugins": [{"name": "dante", "source": "./"}]})
+        self.assertEqual(kinds(check(make_repo({".claude-plugin/marketplace.json": local}), "v0.1.0")),
+                         ["PIN_VERSION", "PIN_TAG"])
         pinned = json.dumps({"name": "dante-ai", "owner": {"name": "x"}, "plugins": [
             {"name": "dante", "source": {"source": "url", "url": "u", "ref": "v0.1.0"}}]})
         self.assertEqual(check(make_repo({".claude-plugin/marketplace.json": pinned}), "v0.1.0"), [])
+
+    def test_pin_version_mismatch(self):
+        f = check(make_repo({".claude-plugin/plugin.json": json.dumps({"name": "dante", "version": "0.2.0"}),
+                             "CHANGELOG.md": "## [0.2.0] - 2026-12-24\n"}), None)
+        self.assertEqual(kinds(f), ["PIN_VERSION"])
+
+    def test_changelog_missing_section(self):
+        f = check(make_repo({"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n## [0.0.9] - 2026-12-01\n"}), None)
+        self.assertEqual(kinds(f), ["CHANGELOG_VERSION"])
+
+    def test_changelog_absent(self):
+        self.assertEqual(kinds(check(make_repo({"CHANGELOG.md": None}), None)), ["CHANGELOG_VERSION"])
+
+    def test_changelog_prefix_is_not_a_match(self):
+        f = check(make_repo({"CHANGELOG.md": "## [0.1.0-rc.1] - 2026-12-01\n## [0.1.01]\n"}), None)
+        self.assertEqual(kinds(f), ["CHANGELOG_VERSION"])
+
+    def test_version_pair_ok(self):
+        pinned = json.dumps({"name": "dante-ai", "owner": {"name": "x"}, "plugins": [
+            {"name": "dante", "source": {"source": "github", "repo": "o/d", "ref": "v0.2.0"}}]})
+        f = check(make_repo({".claude-plugin/plugin.json": json.dumps({"name": "dante", "version": "0.2.0"}),
+                             ".claude-plugin/marketplace.json": pinned,
+                             "CHANGELOG.md": "## [0.2.0] - 2026-12-24\n"}), None)
+        self.assertEqual(f, [])
 
     def test_missing_dirs_are_fine(self):
         f = check(make_repo({"skills/x/SKILL.md": None, "agents/dev.md": None, "commands/run.md": None}), None)

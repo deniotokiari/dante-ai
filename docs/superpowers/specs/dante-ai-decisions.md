@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [docs/superpowers/specs/dante-ai-design.md]
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # dante-ai — Decision log
@@ -207,3 +207,19 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Eval trailer check | matches a line exactly `Dante-Run: <id>`, as dante does (5.13) | git's trailer parser (a blank line before an attribution trailer defeats it) | builder |
 | Eval diagnosis | `evals.yml` keeps each case's repo and uploads it (7 days) | reports only (a CI-only failure could not be read) | builder |
 | A tag whose CI fails in a test | the tag stays; the test is fixed on `main` (5.11: never re-tag) | moving `v0.1.0` to the fix | user (asked) |
+
+**Rev 15 decisions** (step 5(a) design, release, 2026-12-24):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Step 5 order | three parts: (a) release, (b) chore, (c) product + splitting | one step-5 build (too large to review) | user |
+| dante-ai's release rules | in dante-ai's `CLAUDE.md`, read by a generic `devops-release`, like any project's; `check_repo.py` catches a wrong version or pin | a dante-ai special case in the plugin (the dogfood run would test code no target uses) | user |
+| First release by dante | `v0.2.0` (which ships the pipeline) by hand, then the Dependabot bump, then dante cuts the next release | dante cutting `v0.2.0` (the pinned `v0.1.0` has no `release` pipeline) | user |
+| Caller additions | `pull_request: [closed]` (and `actions: write` if `SP-39` allows) added without a `caller_version` bump; older callers keep working without tagging | `caller_version` 2 (every Dependabot bump would stop runs until `/dante:init`) | user (proposed, not objected) |
+| Release facts | `release_facts.py` computes the last tag, commits and CC level; the model only proposes when commits aren't in CC form | the model reading `git log` (not testable, drifts) | builder |
+| C3 | `PIN_VERSION` / `CHANGELOG_VERSION` on every `check_repo.py` run, so the release PR proves them | a tag-only check (a `GITHUB_TOKEN` tag starts no `ci.yml`); a PAT for the tag job (a stored secret) | builder |
+| Tag job input | release notes read through `gh api` at the merge commit; no checkout of target code | checking out the merge commit (target code next to a write token) | builder |
+| F1 | a separate `merged` job after `release-tag`, in the issue's concurrency group, one comment by marker | doing it in `resolve` (read-only job); in the first step of the next run (nothing runs on a closed issue) | builder |
+| Release with other asks | other changes go to `plan.md` as deferred | building them in the release PR (review covers the bump and CHANGELOG only) | builder |
+| Local release tag | dante never tags locally; issue runs leave it to the Actions job, `dante/local-*` prints the commands | a confirm-and-tag step in Done (local) (no merge commit exists yet, and it would race the Actions job) | builder (builder check) |
+| Publish dispatch if `SP-39` fails | `publish_workflow:` stays in the contract; the `merged` comment gives the dispatch command; the job dispatches after a later `caller_version` bump | dropping the key (removing it later is itself a contract change) | builder (builder check) |

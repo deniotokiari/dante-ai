@@ -9,7 +9,9 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   (approve → build → draft PR → ready), 3(c) (COMMENT review, PR review → fixes) and 3(d) (`/dante:init`)
   are built. Step 4 (dogfood) is done: `evals.yml`, the `v0.1.0` release (the marketplace pins the tag), and
   dante-ai's own caller (`.github/workflows/dante.yml`, installed by `/dante:init`). New work on dante-ai can go
-  through issues labelled `dante`. Next is step 5. Build order: design doc, §7.
+  through issues labelled `dante`. Step 5 runs in three parts: 5(a) `release` (DEVOPS, `devops-release`, the
+  `release-tag` and `merged` jobs) is built, its sandbox checks and `v0.2.0` pending (design §7.1 step 5(a)); 5(b) `chore` and 5(c) `product` + splitting are next. Build order:
+  design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
 ## Layout
@@ -29,14 +31,34 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 - `evals/cases/<name>.md`: behavior cases (fixture, `setup` / `steps` / `checks` blocks; format in design §5.9),
   run by `evals/run.sh`. Reports go to `evals/reports/` (gitignored). `.github/workflows/evals.yml` runs them on
   PRs and posts one advisory comment (`scripts/evals_report.py`).
-- Releases are cut by hand: `plugin.json` version, a CHANGELOG section, the marketplace `ref`, then the tag
-  (`ci.yml` on the tag checks they agree). Full layout in the design doc, §5.1.
+- Full layout in the design doc, §5.1.
+
+## Releases
+
+These are dante-ai's release rules: dante's `release` pipeline (DEVOPS, `devops-release`) follows them, and so
+does a release cut by hand. `v0.2.0` is cut by hand; later releases go through an issue labelled `dante`
+("release dante-ai"), design 5.11.
+- The version lives only in `.claude-plugin/plugin.json`.
+- `.claude-plugin/marketplace.json`: the plugin `source` `ref` becomes `v<version>`. `check_repo.py` checks on
+  every run that it matches `plugin.json` and that `CHANGELOG.md` has a `## [<version>]` section.
+- `CHANGELOG.md`: `[Unreleased]` becomes `## [<version>] - <date>`; its first subsections are
+  `### Upgrade notes` ("None", or exact steps) and `### Rollback` ("Revert the Dependabot PR that bumped the
+  pin, or re-run `/dante:init --sha <previous commit>`").
+- A `caller_version` change makes the Upgrade notes say "re-run `/dante:init` locally". An optional caller
+  addition (design 5.11) makes them say "optional: re-run `/dante:init` to get <what>".
+- `README.md`: the **Status** line names the new version and what it adds.
+- No publish workflow: the marketplace reads the tag, which the `release-tag` job creates after the merge.
+- Human check before merging (the canary, design 5.11): pin `deniotokiari/dante-sandbox`'s caller to the release
+  PR's head (`/dante:init --sha <head>` there), then run label → plan → `/dante approve` → draft PR →
+  QA/REVIEWER → COMMENT review → one human review comment → fix push; link the sandbox issue in the PR.
+- A release is never re-tagged; a broken release is fixed by a patch release.
 
 ## Commands
 - All of these run in `ci.yml` (job `checks`):
   - `python3 -I scripts/check_repo.py`
   - `python3 -I -m unittest discover -s scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s skills/gh-collab/scripts -p 'test_*.py'`
+  - `python3 -I -m unittest discover -s skills/devops-release/scripts -p 'test_*.py'`
   - `bash .claude/skills/docs-garden/tests/test_check.sh`: must end with PASS (the finding lines before it
     come from test fixtures and are expected).
   - `python3 -I .claude/skills/docs-garden/scripts/check_docs.py --informational STALE`

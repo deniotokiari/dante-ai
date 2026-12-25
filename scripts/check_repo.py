@@ -14,6 +14,7 @@ from pathlib import Path
 
 PLUGIN = ".claude-plugin/plugin.json"
 MARKET = ".claude-plugin/marketplace.json"
+CHANGELOG = "CHANGELOG.md"
 MCP_ALLOWED = {"uiux"}
 TEMPLATE = "templates/workflows/dante.yml"
 RUN_WORKFLOW = ".github/workflows/dante-run.yml"
@@ -128,6 +129,7 @@ def check(root, tag):
     check_cases(root, out)
     check_template(root, out)
     check_install_templates(root, out)
+    check_version_pair(root, plugin, entry, out)
 
     if tag and isinstance(plugin, dict):
         if "v" + str(plugin.get("version", "")) != tag:
@@ -136,6 +138,22 @@ def check(root, tag):
         if not (isinstance(src, dict) and src.get("ref") == tag):
             out.append(("PIN_TAG", MARKET, f"plugin source must be pinned to ref '{tag}'"))
     return out
+
+
+def check_version_pair(root, plugin, entry, out):
+    """On every run, not only on tags (design 5.11, gap C3): a tag made by GITHUB_TOKEN starts no ci.yml run, so
+    the release PR itself must prove that the marketplace pin and the CHANGELOG match plugin.json's version."""
+    ver = plugin.get("version") if isinstance(plugin, dict) else None
+    if not ver:
+        return
+    src = entry.get("source") if entry else None
+    ref = src.get("ref") if isinstance(src, dict) else None
+    if entry is not None and ref != f"v{ver}":
+        out.append(("PIN_VERSION", MARKET, f"plugin source ref '{ref}' must be 'v{ver}'"))
+    cl = root / CHANGELOG
+    text = cl.read_text(errors="replace") if cl.is_file() else ""
+    if not re.search(r"^## \[" + re.escape(str(ver)) + r"\]", text, re.M):
+        out.append(("CHANGELOG_VERSION", CHANGELOG, f"no '## [{ver}]' section"))
 
 
 def check_template(root, out):
