@@ -9,6 +9,9 @@ on:
     types: [created]
   pull_request_review:
     types: [submitted]
+  # Optional (design 5.11): only the release-tag and merged jobs use it; without it nothing else changes.
+  pull_request:
+    types: [closed]
 
 # A called workflow can only lower these; dante-run.yml lowers each job to what it needs.
 permissions:
@@ -29,6 +32,9 @@ jobs:
           (startsWith(github.event.comment.body, '/dante') &&
            contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association)))) ||
         (github.event_name == 'pull_request_review' &&
+         startsWith(github.event.pull_request.head.ref, 'dante/') &&
+         github.event.pull_request.head.repo.full_name == github.repository) ||
+        (github.event_name == 'pull_request' && github.event.pull_request.merged &&
          startsWith(github.event.pull_request.head.ref, 'dante/') &&
          github.event.pull_request.head.repo.full_name == github.repository))
     uses: deniotokiari/dante-ai/.github/workflows/dante-run.yml@825f11d8ea05b3e9926b96db95e7f8b1bd126810 # v0.2.0
