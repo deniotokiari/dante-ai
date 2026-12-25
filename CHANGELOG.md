@@ -14,7 +14,8 @@ All notable changes to this project are documented here. The format follows
 - Splitting: a `feature` or `product` plan with 2–10 slices becomes one unlabeled sub-issue per slice on
   approve, with "blocked by" links (`gh_ops.py split`, `links`). A child plans from its slice of the parent's
   artifacts, branches from `dante/<parent>`, and waits while a blocker is open (`/dante start` overrides).
-  Locally, every slice is built on one branch.
+  Locally, every slice is built on one branch. The `CLAUDE.md` block now lets a child run read its parent's
+  run folder (optional: re-run `/dante:init` to get that wording).
 - The `chore` pipeline (design step 5(b)): `ci` (DEVOPS adds or repairs a CI check that already runs locally;
   in Actions as a proposal under the run folder's `ci/`), `deps` (DEVOPS bumps with the package manager, DEV
   fixes breakage) and `audit` (`health.md` from commands and exit codes; no plan gate, no PR; the issue closes

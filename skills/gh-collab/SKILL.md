@@ -36,19 +36,22 @@ copy failure becomes an open question, never a stop. Local chat images: ask the 
   would be set or opened, and write nothing to GitHub. A PR is opened only if the user asks.
 - **Actions:** write the text with the Write tool to `$RUNNER_TEMP/dante-post-<kind>.md`, then run
   `python3 -I ${CLAUDE_PLUGIN_ROOT}/skills/gh-collab/scripts/gh_ops.py <op> --repo "$GITHUB_REPOSITORY" --issue <n> …`:
-  - `post --kind <plan|questions|status|stopped> --id <n> --body-file <file> [--update]`. Use `--update` for
+  - `post --kind <plan|questions|status|stopped|blocked> --id <n> --body-file <file> [--update]`. Use `--update` for
     the plan, so one plan comment is edited in place. The script adds the hidden marker
     `<!-- dante:<kind>:<n> -->` and edits only a comment that dante itself wrote.
   - `label --stage <none|needs-input|awaiting-approval|building|in-review>` after every stage change
     (`planning` → `none`). It creates missing labels and keeps at most one stage label.
   - `ensure-dante`, when a `/dante` comment started the run on an unlabeled issue.
-  - `split --slices-file <json>` (design 5.3 Splitting, after approve of a plan with 2–10 slices): the JSON is
+  - `split --slices-file <json> --status-path <root>/<n>/status.md` (design 5.3 Splitting, after approve of a
+    plan with 2–10 slices; it refuses unless `origin/dante/<n>`'s `status.md` says `split: pending`, and caps a
+    parent's children at 10 in all): the JSON is
     `[{"id": "S-n", "title", "body", "depends_on": ["S-…"]}]`; `body` is the slice's task lines, the `AC-n`
     they cover and the link to the parent's artifacts. It creates each missing child (no labels; it adds
     "Part of #<n>.", "Blocked by #….", and dante's child marker), links sub-issues and "blocked by", and prints
     `{"children": {"S-n": <number>}, "deviations": [<refused links>]}`. Safe to repeat.
-  - `links` prints `{"parent", "slice", "blocked_by": [{"number", "state"}]}` for this issue: the API, else
-    dante's own marker and "Blocked by" line (a marker in a body not written by dante never counts).
+  - `links` prints `{"parent", "slice", "api_parent", "blocked_by": [{"number", "state"}]}` for this issue:
+    parent and slice from dante's own marker (a body dante did not write never counts; the sub-issue API only
+    confirms, as `api_parent`); blockers from the API and dante's "Blocked by" line (`unknown` when unreadable).
   - `close` closes the issue as completed (only at a `chore` audit's end); prints `closed`, or `exists` when it
     already was.
   - `pr-state` prints `<none|open|merged|closed> <number or ->` for the newest PR from this repository's own
