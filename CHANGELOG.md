@@ -6,10 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Upgrade notes
 
 - Optional: re-run `/dante:init` to get release tagging and the "done: merged" comment (it adds the
   `pull_request: closed` trigger to `.github/workflows/dante.yml`). Without it everything else works as before.
+
+### Rollback
+
+- Revert the Dependabot PR that bumped the pin, or re-run `/dante:init --sha <previous commit>`.
 
 ### Added
 
