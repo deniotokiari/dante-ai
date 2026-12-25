@@ -32,6 +32,7 @@ jobs:
           python3 -I -m unittest discover -s scripts -p 'test_*.py'
           python3 -I -m unittest discover -s skills/gh-collab/scripts -p 'test_*.py'
           python3 -I -m unittest discover -s skills/devops-release/scripts -p 'test_*.py'
+          python3 -I -m unittest discover -s skills/devops-ci/scripts -p 'test_*.py'
 
       - name: actionlint
         run: |
