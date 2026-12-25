@@ -606,14 +606,18 @@ decline is never declined again for the same reason.
   REVIEW (normal mode; the `ci/` proposals are in scope), Done. **`<dir>ci/` is code:** in every rule that
   looks at changes "outside `<dir>`" (the Draft PR check, QA and review staleness, human commits since QA),
   changes under `<dir>ci/` count as outside. In Actions the PR body lists the `ci/` files to
-  move into `.github/` (5.2 DEVOPS).
+  move into `.github/` (5.2 DEVOPS); the human's move is a human commit since QA, so the next writer event at
+  `in-review` runs a human review round with no fixer and QA and the review re-run. **Fix routing:** QA,
+  review and human-review findings on an `owner: devops` task's files (its `files:`, `<dir>ci/`, `.github/`,
+  a `deps` task's manifests and lockfiles) go to DEVOPS, the rest to DEV (DEV never writes under `<dir>`).
 - **Audit (gap A10):** no plan gate. Step 3 creates the branch, `status.md` and `project.md`, sets
   `stage: building`, and dispatches DEVOPS (audit mode). The orchestrator commits `<dir>health.md`
   (`dante(<id>): audit`) and pushes, posts its summary and findings table (`post --kind status`, with a link
   to `health.md` on `dante/<id>`), sets `stage: done` (committed: no PR will derive it), removes the stage
   label and closes the issue as completed (`gh-collab` `close`). `health.md` lives on `dante/<id>`, which no PR
-  merges; the comment is the record. A human opens an issue per finding to act on. A reopened audit issue
-  runs the audit again (a new `runs` line; `health.md` is overwritten). Locally: the same on `dante/local-*`,
+  merges; the comment is the record. A human opens an issue per finding to act on. A writer comment on a
+  reopened audit issue runs the audit again: sync with the default branch and context refresh first, then a
+  new `runs` line, and `health.md` is overwritten. Locally: the same on `dante/local-*`,
   without the post and the close.
 - **Context refresh (gaps A2, A3):** after Build Start's sync and after every DEVOPS dispatch, the
   orchestrator runs `chore_facts.py --since <the last commit that touched project.md>`; `stale: true` →

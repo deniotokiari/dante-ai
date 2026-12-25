@@ -131,14 +131,17 @@ branch, and `origin` always exists.
   4. Set `last_handled_at` to the **last event in the file**, writer or not. With no change event, commit it
      (`dante(<n>): events handled`) and push: the cursor counts only once pushed. That commit is the only one
      a reply-only run makes; the stage stays `in-review`.
-  5. With change events → one **Human review round** for all of them.
+  5. With change events → one **Human review round** for all of them. **Human commits since QA** (Step 1.9;
+     for example the `<dir>ci/` files moved into `.github/`) make it a change run too, even when every event
+     is reply-only: run the Human review round with those events answered in step 3 and no fixer in its step
+     2 (no DEV or DEVOPS when no change event), so QA and Review re-run on the human's commits.
 - **Human review round** (design 5.4):
   1. Set `stage: building`, `qa_round: 0`, `review_round: 0`; add a `runs` line ("review round"). Under
      `## Deviations`, add one line per thread of the round's `review_comment` events:
      `- review: review_comment <in_reply_to>: pending <event ids, comma-separated>`. Commit
      (`dante(<n>): review round`, with the cursor from step 4 above), push, `label --stage building`.
-  2. Dispatch `dante:dev` (it uses `dev-review-fixes`; for `release`, **DEVOPS dispatch** instead, subject
-     `dante(<n>): devops review fixes`) with the change events as its findings, one line each:
+  2. Dispatch the fixer by **Fix routing** (Walk tasks; DEVOPS subject `dante(<n>): devops review fixes`)
+     with the change events as its findings, one line each:
      a `review_comment` as `<in_reply_to>: <path>:<line>: <body>`, any other as `<kind> <id>: <body>`. Bodies
      come from the redacted reply files.
   3. Read its result (Role results; an `escalate` is handled as there). On `done`, push, then **reply right
@@ -367,8 +370,8 @@ existing `## Problem` text verbatim (as `### As given`). Then Plan gate (re-post
 | `awaiting-approval` | mode run, other reply | **Plan feedback** (below) |
 | `awaiting-approval` | mode approve | **build** (see Build, Start) |
 | `building` | mode run, `release` | sync; an unticked task → Walk tasks; `review.md` missing or stale → Review; review `Verdict: FAIL` and `review_round < 2` → Review step 4 (fixes); otherwise → Done (local). Never QA |
-| `building` | mode run | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: BLOCKED` (not stale) → stop with `retry \| re-plan \| stop`; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → then the review, in this order: `review.md` missing or stale (Review) → Review; review `Verdict: FAIL` and `review_round < 2` → Review step 4 (fixes); review `Verdict: FAIL` and `review_round >= 2` → Done (local); review `Verdict: PASS` → Done (local) |
 | `building` | mode run, `chore` audit | **Chore audit** from step 1 (an unfinished audit) |
+| `building` | mode run (not `release`, not a `chore` audit) | resume in this order: sync (Build, Start step 2); an unticked task → Walk tasks; `qa-report.md` missing or stale (QA) → QA; human commits since QA → QA; `Verdict: BLOCKED` (not stale) → stop with `retry \| re-plan \| stop`; `Verdict: FAIL` and `qa_round >= 3` → stop with `more \| re-plan \| stop` (dispatch nobody); `Verdict: FAIL` and `qa_round < 3` → QA step 4 (fixes); `Verdict: PASS` → then the review, in this order: `review.md` missing or stale (Review) → Review; review `Verdict: FAIL` and `review_round < 2` → Review step 4 (fixes); review `Verdict: FAIL` and `review_round >= 2` → Done (local); review `Verdict: PASS` → Done (local) |
 | `in-review` | mode run | print "ready; open a PR if you want one", the QA and review verdicts and any open blocking `R-n`; do nothing else |
 | `done` | mode run, `chore` audit | run **Chore audit** again: a new `runs` line ("audit"), `health.md` overwritten (a reopened issue in Actions) |
 | any other | mode approve | print the current stage; do nothing |
@@ -403,6 +406,13 @@ Tasks come from `<dir>tasks.md` if it exists, else `plan.md` `## Tasks`. Skip ta
   section), and take the next task.
 
 When every task is ticked, go to **QA** (`release`: go to **Review**; it has no QA).
+
+**Fix routing** (QA fixes, review fixes, human review rounds): `release` → all findings to **DEVOPS dispatch**.
+Otherwise a finding goes to **DEVOPS dispatch** (mode: its task's `ci` / `deps`) when its path, or the task
+it cites, belongs to an `owner: devops` task: a path in that task's `files:`, anything under `<dir>ci/` or
+`.github/`, a manifest or lockfile of a `deps` task. Every other finding goes to `dante:dev`. With both,
+DEVOPS runs first, then DEV, each with only its own findings; a finding one of them answers "<role> makes it"
+goes to the other once.
 
 **`<dir>ci/` is code** (design 5.3): wherever this skill looks at changes "outside `<dir>`" (the Draft PR
 check, QA and review staleness), a change under `<dir>ci/` counts as outside: use
@@ -451,7 +461,8 @@ Design 5.3 (gaps A2, A3), in every pipeline. Let `<P>` = `git log -1 --format=%H
 
 No plan gate, no QA, no review, no PR (design 5.3, gap A10). `stage` is `building` while it runs.
 1. Set `stage: building` (a new run: already `planning` from Step 3; set it now) and commit; in Actions mode
-   push and `label --stage building`.
+   push and `label --stage building`. On a re-run (the stage was `done`), first **sync** (Build, Start step 2)
+   and **Context refresh**, so the audit reads today's default branch.
 2. **DEVOPS dispatch** with mode `audit` and no task, subject `dante(<id>): audit`. Its write limit is
    `<dir>health.md` only. A `needs-input`, `escalate` or `failed` result is handled as Role results say.
 3. Set `stage: done`, add `devops` to `roles_done`, commit (`dante(<id>): audit done`), push if `origin` exists.
@@ -508,8 +519,9 @@ files, never make it stale.
    - `Verdict: PASS` or `Verdict: FAIL` → `qa_round += 1`; add `qa` to `roles_done` (once); commit; push if
      `origin` exists (QA's own commit goes with it).
 3. `PASS` → **Review**.
-4. `FAIL` with `qa_round < 3` → dispatch `dante:dev` with the blocking `QA-n` list (it uses `dev-review-fixes`),
-   read its result, then go to step 1.
+4. `FAIL` with `qa_round < 3` → dispatch the fixer by **Fix routing** (Walk tasks) with the blocking `QA-n`
+   list (DEV uses `dev-review-fixes`; DEVOPS subject `dante(<id>): devops fixes`), read its result, then go to
+   step 1.
    **Disputes (design §8 A7):** a DEV reply `QA-n: dispute: <reason>` is about a test QA wrote. DEV never edits
    it. Add the Deviations line `dispute: QA-n: <reason>` and pass the dispute to QA in step 1; QA corrects its test
    or keeps it with its reason in `qa-report.md`. A dispute counts as an outcome, not a fix.
@@ -533,8 +545,8 @@ REVIEWER runs only after a QA `PASS` that is not stale (`release`: after DEVOPS,
 3. Read its result (Role results), then line 1 of `<dir>review.md` (`Verdict: PASS` or `Verdict: FAIL`; anything
    else is a `failed` result). `review_round += 1`; add `reviewer` to `roles_done` (once); commit `<dir>` with
    subject `dante(<id>): reviewer round <n>` and the trailer; push if `origin` exists.
-4. `FAIL` with `review_round < 2` → dispatch `dante:dev` with the blocking `R-n` list (it uses
-   `dev-review-fixes`) and read its result. DEV's fixes make QA stale: go to **QA**, which runs again and then
+4. `FAIL` with `review_round < 2` → dispatch the fixer by **Fix routing** (Walk tasks) with the blocking `R-n`
+   list (DEV uses `dev-review-fixes`; DEVOPS subject `dante(<id>): devops fixes`) and read its result. DEV's fixes make QA stale: go to **QA**, which runs again and then
    comes back here (staleness drives the order). `release`: **DEVOPS dispatch** with the blocking `R-n`
    instead (subject `dante(<id>): devops fixes`), then Review again.
 5. `FAIL` with `review_round >= 2` → add the Deviations line `review cap: open R-<n>, …` and go to **Done (local)**
