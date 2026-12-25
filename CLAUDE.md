@@ -10,7 +10,7 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   are built. Step 4 (dogfood) is done: `evals.yml`, the `v0.1.0` release (the marketplace pins the tag), and
   dante-ai's own caller (`.github/workflows/dante.yml`, installed by `/dante:init`). New work on dante-ai can go
   through issues labelled `dante`. Step 5 runs in three parts: 5(a) `release` (DEVOPS, `devops-release`, the
-  `release-tag` and `merged` jobs) is built and passed its sandbox checks (2026-12-25); `v0.2.0` is pending (design §7.1 step 5(a)); 5(b) `chore` and 5(c) `product` + splitting are next. Build order:
+  `release-tag` and `merged` jobs) is done: `v0.2.0` was cut by hand, and dante cut `v0.2.1` through its own `release` pipeline (#21, #22; design §7.1 step 5(a)); 5(b) `chore` and 5(c) `product` + splitting are next. Build order:
   design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
