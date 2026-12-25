@@ -2,7 +2,7 @@
 dante_version: 0.2.0
 pipeline: release
 reason: intake asks to cut the next release of dante-ai following the CLAUDE.md release rules
-stage: building
+stage: in-review
 roles_done: [devops, reviewer]
 skipped: [po: release, ba: release, uiux: release, sa: release, qa: release]
 pr: 22
