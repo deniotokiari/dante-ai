@@ -17,6 +17,8 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
   gh_ops.py resolve-threads --repo R --pr N --issue I [--keep-head SHA]   (prints: <threads resolved>)
   gh_ops.py merged --repo R --issue N --pr P [--note-file F]   (prints: posted|exists; the `merged` job)
   gh_ops.py close --repo R --issue N   (closes it as completed; prints: closed|exists; a chore audit's end)
+  gh_ops.py split --repo R --issue N --slices-file J   (children per slice; prints {"children": {S-n: n}, "deviations"})
+  gh_ops.py links --repo R --issue N   (prints {"parent", "slice", "blocked_by": [{number, state}]})
 In an Actions run (DANTE_ID set) every op is pinned: --repo must be $GITHUB_REPOSITORY, --issue $DANTE_ID, and
 --pr a PR from this repository's own branch dante/$DANTE_ID.
   gh_ops.py push --repo R --issue N   (git push of dante/N, only from branch dante/N)
@@ -40,7 +42,10 @@ LABELS = {
     "dante:in-review": "0e8a16",
 }
 STAGES = ("needs-input", "awaiting-approval", "building", "in-review")
-KINDS = ("plan", "questions", "status", "stopped", "cleanup", "merged")
+KINDS = ("plan", "questions", "status", "stopped", "cleanup", "merged", "blocked")
+MAX_SLICES = 10  # split creates issues: a bound on what one plan (or text planted in it) can create
+CHILD_RE = re.compile(r"<!-- dante:child:([0-9]+):(S-[0-9]+) -->")
+BLOCKED_RE = re.compile(r"^Blocked by ((?:#[0-9]+(?:, )?)+)\.?$", re.M)
 ID_RE = re.compile(r"^([0-9]+|local-[a-z0-9]+(-[a-z0-9]+)*)$")
 CLEANUP_TEXT = "dante stopped: the `dante` label was removed. The branch and any PR stay for a human; add the label again to resume."
 
@@ -148,6 +153,108 @@ def close(run_gh, repo, issue):
         return "exists"
     _send(run_gh, "PATCH", f"repos/{repo}/issues/{int(issue)}", {"state": "closed", "state_reason": "completed"})
     return "closed"
+
+
+def _try(run_gh, method, path, payload=None):
+    """A sub-issue or dependency call the token may not be allowed (SP-23): (answer or None, error or None)."""
+    try:
+        return json.loads(_send(run_gh, method, path, payload) or "null"), None
+    except RuntimeError as e:
+        return None, str(e).splitlines()[0][:200]
+
+
+def _order(slices):
+    """Slices in dependency order; ValueError (before any write) on a duplicate id, an unknown dependency or a cycle."""
+    if not 2 <= len(slices) <= MAX_SLICES:
+        raise ValueError(f"a split has 2 to {MAX_SLICES} slices, not {len(slices)}")
+    ids = [s["id"] for s in slices]
+    if len(set(ids)) != len(ids) or not all(re.fullmatch(r"S-[0-9]+", i) for i in ids):
+        raise ValueError(f"slice ids must be unique S-n: {ids}")
+    by = {s["id"]: s for s in slices}
+    for s in slices:
+        for d in s.get("depends_on") or []:
+            if d not in by or d == s["id"]:
+                raise ValueError(f"{s['id']} depends on {d}, which is not another slice")
+    done, out = set(), []
+    while len(out) < len(slices):
+        ready = [s for s in slices if s["id"] not in done and set(s.get("depends_on") or []) <= done]
+        if not ready:
+            raise ValueError("slice dependencies form a cycle")
+        for s in ready:
+            done.add(s["id"])
+            out.append(s)
+    return out
+
+
+def _own_children(run_gh, repo, parent, since):
+    """{S-n: issue} for issues dante created for this parent (its marker, on an issue by a SELF_LOGINS login)."""
+    found = {}
+    q = urllib.parse.urlencode({"state": "all", "per_page": 100, "since": since or "1970-01-01T00:00:00Z"})
+    for i in _get_list(run_gh, f"repos/{repo}/issues?{q}"):
+        m = CHILD_RE.search(i.get("body") or "")
+        if m and int(m.group(1)) == int(parent) and (i.get("user") or {}).get("login") in SELF_LOGINS \
+                and "pull_request" not in i:
+            found.setdefault(m.group(2), i)
+    return found
+
+
+def split(run_gh, repo, issue, slices):
+    """Design 5.3 Splitting: one unlabeled child issue per slice, in dependency order, linked as sub-issues with
+    "blocked by" links; a child that already exists (dante's marker) is reused. API refusals become deviations."""
+    order = _order(slices)
+    p = json.loads(_send(run_gh, "GET", f"repos/{repo}/issues/{int(issue)}"))
+    subs, _ = _try(run_gh, "GET", f"repos/{repo}/issues/{int(issue)}/sub_issues")
+    sub_ids = {s.get("id") for s in (subs if isinstance(subs, list) else [])}
+    existing = _own_children(run_gh, repo, issue, p.get("created_at"))
+    children, ids, deviations = {}, {}, []
+    for s in order:
+        deps = [children[d] for d in s.get("depends_on") or []]
+        if s["id"] in existing:
+            c = existing[s["id"]]
+        else:
+            body = (s.get("body") or "").strip() + f"\n\nPart of #{int(issue)}."
+            if deps:
+                body += "\n\nBlocked by " + ", ".join(f"#{d}" for d in deps) + "."
+            body += "\n\n" + f"<!-- dante:child:{int(issue)}:{s['id']} -->"
+            c = json.loads(_send(run_gh, "POST", f"repos/{repo}/issues",
+                                 {"title": f"{p.get('title', '')} — {s['id']} {s['title']}", "body": body}))
+        children[s["id"]], ids[s["id"]] = int(c["number"]), c.get("id")
+        if c.get("id") not in sub_ids:
+            _, err = _try(run_gh, "POST", f"repos/{repo}/issues/{int(issue)}/sub_issues", {"sub_issue_id": c.get("id")})
+            if err:
+                deviations.append(f"sub-issue link #{c['number']} refused: {err}")
+        if deps:
+            have, _ = _try(run_gh, "GET", f"repos/{repo}/issues/{int(c['number'])}/dependencies/blocked_by")
+            have = {b.get("number") for b in (have if isinstance(have, list) else [])}
+            for d in s.get("depends_on") or []:
+                if children[d] in have:
+                    continue
+                _, err = _try(run_gh, "POST", f"repos/{repo}/issues/{int(c['number'])}/dependencies/blocked_by",
+                              {"issue_id": ids[d]})
+                if err:
+                    deviations.append(f"blocked-by link #{c['number']} ← #{children[d]} refused: {err}")
+    return {"children": children, "deviations": deviations}
+
+
+def links(run_gh, repo, issue):
+    """A child's parent, slice and blockers (design 5.3): the API, else dante's own marker and "Blocked by" line."""
+    i = json.loads(_send(run_gh, "GET", f"repos/{repo}/issues/{int(issue)}"))
+    own = (i.get("user") or {}).get("login") in SELF_LOGINS
+    m = CHILD_RE.search(i.get("body") or "") if own else None
+    par, _ = _try(run_gh, "GET", f"repos/{repo}/issues/{int(issue)}/parent")
+    parent = (par or {}).get("number") if isinstance(par, dict) else None
+    if parent is None and m:
+        parent = int(m.group(1))
+    slice_id = m.group(2) if m and int(m.group(1)) == parent else None
+    api, _ = _try(run_gh, "GET", f"repos/{repo}/issues/{int(issue)}/dependencies/blocked_by")
+    blocked = {b["number"]: b.get("state") for b in (api if isinstance(api, list) else []) if "number" in b}
+    if own:
+        for line in BLOCKED_RE.findall(i.get("body") or ""):
+            for n in re.findall(r"#([0-9]+)", line):
+                if int(n) not in blocked:
+                    blocked[int(n)] = json.loads(_send(run_gh, "GET", f"repos/{repo}/issues/{int(n)}")).get("state")
+    return {"parent": parent, "slice": slice_id,
+            "blocked_by": [{"number": n, "state": blocked[n]} for n in sorted(blocked)]}
 
 
 def _run_prs(run_gh, repo, issue):
@@ -336,7 +443,7 @@ def main(argv=None, run_gh=None, run_git=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state", "review-post",
-                 "reply", "resolve-threads", "push", "merged", "close"):
+                 "reply", "resolve-threads", "push", "merged", "close", "split", "links"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
         if name in ("pr-ready", "review-post", "reply", "resolve-threads", "merged"):
@@ -351,6 +458,8 @@ def main(argv=None, run_gh=None, run_git=None):
             s.add_argument("--keep-head")
         if name == "merged":
             s.add_argument("--note-file")
+        if name == "split":
+            s.add_argument("--slices-file", required=True)
         if name == "reply":
             s.add_argument("--comment-id", required=True, type=int)
             s.add_argument("--event-id", required=True, type=int)
@@ -424,6 +533,11 @@ def main(argv=None, run_gh=None, run_git=None):
             print("posted" if merged(gh, a.repo, a.issue, a.pr, note)["posted"] else "exists")
         elif a.cmd == "close":
             print(close(gh, a.repo, a.issue))
+        elif a.cmd == "split":
+            with open(a.slices_file, encoding="utf-8") as f:
+                print(json.dumps(split(gh, a.repo, a.issue, json.load(f))))
+        elif a.cmd == "links":
+            print(json.dumps(links(gh, a.repo, a.issue)))
         elif a.cmd == "ensure-dante":
             ensure_dante(gh, a.repo, a.issue)
         else:

@@ -161,6 +161,131 @@ class Labels(unittest.TestCase):
         self.assertTrue(w[1][2]["body"].endswith("<!-- dante:cleanup:5 -->"))
 
 
+def _child(number, parent, sid, login="claude[bot]", extra=""):
+    return {"number": number, "id": 9000 + number, "user": {"login": login},
+            "body": f"slice\n{extra}\n<!-- dante:child:{parent}:{sid} -->"}
+
+
+SLICES = [{"id": "S-1", "title": "Store", "body": "T-1 store", "depends_on": []},
+          {"id": "S-2", "title": "Export", "body": "T-2 export", "depends_on": ["S-1"]}]
+
+
+class Split(unittest.TestCase):
+    """Design 5.3 Splitting: one unlabeled child per slice, sub-issue and blocked-by links, idempotent."""
+
+    def routes(self, existing=(), subs=(), sub_err=None, dep_err=None):
+        r = {("GET", f"repos/{R}/issues/5/sub_issues"): sub_err or list(subs),
+             ("GET", f"repos/{R}/issues?"): list(existing),
+             ("GET", f"repos/{R}/issues/5"): {"number": 5, "id": 9005, "title": "Todo app",
+                                                "created_at": "2026-12-25T10:00:00Z"},
+             ("POST", f"repos/{R}/issues/5/sub_issues"): sub_err or {}}
+        for n in (11, 12):
+            r[("GET", f"repos/{R}/issues/{n}/dependencies/blocked_by")] = []
+            r[("POST", f"repos/{R}/issues/{n}/dependencies/blocked_by")] = dep_err or {}
+        r[("POST", f"repos/{R}/issues")] = Seq({"number": 11, "id": 9011}, {"number": 12, "id": 9012})
+        return r
+
+    def test_creates_children_in_dependency_order_with_links(self):
+        gh = FakeGh(self.routes())
+        out = g.split(gh, R, 5, list(reversed(SLICES)))
+        self.assertEqual(out["children"], {"S-1": 11, "S-2": 12})
+        self.assertEqual(out["deviations"], [])
+        posts = [(p, b) for m, p, b in gh.writes() if m == "POST"]
+        made = [b for p, b in posts if p == f"repos/{R}/issues"]
+        self.assertEqual([b["title"] for b in made], ["Todo app — S-1 Store", "Todo app — S-2 Export"])
+        self.assertNotIn("labels", made[0])
+        self.assertTrue(made[0]["body"].rstrip().endswith("<!-- dante:child:5:S-1 -->"))
+        self.assertIn("Part of #5.", made[0]["body"])
+        self.assertNotIn("Blocked by", made[0]["body"])
+        self.assertIn("Blocked by #11.", made[1]["body"])
+        self.assertIn((f"repos/{R}/issues/5/sub_issues", {"sub_issue_id": 9011}), posts)
+        self.assertIn((f"repos/{R}/issues/5/sub_issues", {"sub_issue_id": 9012}), posts)
+        self.assertIn((f"repos/{R}/issues/12/dependencies/blocked_by", {"issue_id": 9011}), posts)
+
+    def test_rerun_creates_only_missing(self):
+        gh = FakeGh(self.routes(existing=[_child(11, 5, "S-1")], subs=[{"number": 11, "id": 9011}]))
+        gh.routes[("POST", f"repos/{R}/issues")] = {"number": 12, "id": 9012}
+        out = g.split(gh, R, 5, SLICES)
+        self.assertEqual(out["children"], {"S-1": 11, "S-2": 12})
+        made = [b for m, p, b in gh.writes() if m == "POST" and p == f"repos/{R}/issues"]
+        self.assertEqual(len(made), 1)
+        self.assertNotIn((f"repos/{R}/issues/5/sub_issues", {"sub_issue_id": 9011}),
+                         [(p, b) for m, p, b in gh.writes()])
+
+    def test_marker_from_other_login_is_not_a_child(self):
+        gh = FakeGh(self.routes(existing=[_child(11, 5, "S-1", login="mallory")]))
+        out = g.split(gh, R, 5, SLICES)
+        self.assertEqual(out["children"], {"S-1": 11, "S-2": 12})
+        self.assertEqual(len([1 for m, p, b in gh.writes() if m == "POST" and p == f"repos/{R}/issues"]), 2)
+
+    def test_api_refusal_keeps_children_and_reports(self):
+        gh = FakeGh(self.routes(sub_err=RuntimeError("gh api: 403"), dep_err=RuntimeError("gh api: 404")))
+        out = g.split(gh, R, 5, SLICES)
+        self.assertEqual(out["children"], {"S-1": 11, "S-2": 12})
+        self.assertEqual(len(out["deviations"]), 3)
+        self.assertTrue(any("sub-issue" in d for d in out["deviations"]))
+        self.assertTrue(any("blocked-by" in d for d in out["deviations"]))
+
+    def test_unknown_or_cyclic_dependency_refused_before_writes(self):
+        for bad in ([{"id": "S-1", "title": "a", "body": "", "depends_on": ["S-9"]}],
+                    [{"id": "S-1", "title": "a", "body": "", "depends_on": ["S-2"]},
+                     {"id": "S-2", "title": "b", "body": "", "depends_on": ["S-1"]}],
+                    [{"id": "S-1", "title": "a", "body": ""}, {"id": "S-1", "title": "b", "body": ""}]):
+            gh = FakeGh(self.routes())
+            with self.assertRaises(ValueError):
+                g.split(gh, R, 5, bad)
+            self.assertEqual(gh.writes(), [])
+
+    def test_more_than_ten_slices_refused(self):
+        gh = FakeGh(self.routes())
+        many = [{"id": f"S-{i}", "title": "t", "body": "", "depends_on": []} for i in range(1, 12)]
+        with self.assertRaises(ValueError):
+            g.split(gh, R, 5, many)
+        self.assertEqual(gh.writes(), [])
+
+    def test_split_cli(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "slices.json"
+            f.write_text(json.dumps(SLICES))
+            gh = FakeGh(self.routes())
+            env = {k: v for k, v in os.environ.items() if k != "DANTE_ID"}
+            env["GITHUB_ACTIONS"] = "true"
+            with mock.patch.dict(os.environ, env, clear=True), redirect_stdout(io.StringIO()) as out:
+                rc = g.main(["split", "--repo", R, "--issue", "5", "--slices-file", str(f)], run_gh=gh)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out.getvalue())["children"], {"S-1": 11, "S-2": 12})
+
+
+class Links(unittest.TestCase):
+    def test_from_api(self):
+        gh = FakeGh({("GET", f"repos/{R}/issues/12/parent"): {"number": 5},
+                     ("GET", f"repos/{R}/issues/12/dependencies/blocked_by"): [{"number": 11, "state": "open"}],
+                     ("GET", f"repos/{R}/issues/12"): _child(12, 5, "S-2")})
+        self.assertEqual(g.links(gh, R, 12), {"parent": 5, "slice": "S-2",
+                                              "blocked_by": [{"number": 11, "state": "open"}]})
+
+    def test_from_body_when_api_refuses(self):
+        gh = FakeGh({("GET", f"repos/{R}/issues/12/parent"): RuntimeError("404"),
+                     ("GET", f"repos/{R}/issues/12/dependencies/blocked_by"): RuntimeError("404"),
+                     ("GET", f"repos/{R}/issues/12"): _child(12, 5, "S-2", extra="Blocked by #11."),
+                     ("GET", f"repos/{R}/issues/11"): {"number": 11, "state": "closed"}})
+        self.assertEqual(g.links(gh, R, 12), {"parent": 5, "slice": "S-2",
+                                              "blocked_by": [{"number": 11, "state": "closed"}]})
+
+    def test_no_parent(self):
+        gh = FakeGh({("GET", f"repos/{R}/issues/12/parent"): RuntimeError("404"),
+                     ("GET", f"repos/{R}/issues/12/dependencies/blocked_by"): [],
+                     ("GET", f"repos/{R}/issues/12"): {"number": 12, "user": {"login": "ada"}, "body": "x"}})
+        self.assertEqual(g.links(gh, R, 12), {"parent": None, "slice": None, "blocked_by": []})
+
+    def test_body_marker_from_other_login_ignored(self):
+        gh = FakeGh({("GET", f"repos/{R}/issues/12/parent"): RuntimeError("404"),
+                     ("GET", f"repos/{R}/issues/12/dependencies/blocked_by"): [],
+                     ("GET", f"repos/{R}/issues/12"): _child(12, 5, "S-2", login="mallory", extra="Blocked by #11.")})
+        self.assertEqual(g.links(gh, R, 12), {"parent": None, "slice": None, "blocked_by": []})
+
+
 class Close(unittest.TestCase):
     """A chore audit's end (design 5.3 Chore pipeline, gap A10): the issue closes as completed, once."""
 
