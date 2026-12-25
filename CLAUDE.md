@@ -10,7 +10,7 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   are built. Step 4 (dogfood) is done: `evals.yml`, the `v0.1.0` release (the marketplace pins the tag), and
   dante-ai's own caller (`.github/workflows/dante.yml`, installed by `/dante:init`). New work on dante-ai can go
   through issues labelled `dante`. Step 5 runs in three parts: 5(a) `release` (DEVOPS, `devops-release`, the
-  `release-tag` and `merged` jobs) is built, its sandbox checks and `v0.2.0` pending (design §7.1 step 5(a)); 5(b) `chore` and 5(c) `product` + splitting are next. Build order:
+  `release-tag` and `merged` jobs) is built and passed its sandbox checks (2026-12-25); `v0.2.0` is pending (design §7.1 step 5(a)); 5(b) `chore` and 5(c) `product` + splitting are next. Build order:
   design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
@@ -51,6 +51,8 @@ does a release cut by hand. `v0.2.0` is cut by hand; later releases go through a
 - Human check before merging (the canary, design 5.11): pin `deniotokiari/dante-sandbox`'s caller to the release
   PR's head (`/dante:init --sha <head>` there), then run label → plan → `/dante approve` → draft PR →
   QA/REVIEWER → COMMENT review → one human review comment → fix push; link the sandbox issue in the PR.
+- A release never adds a job permission in `dante-run.yml` that `templates/workflows/dante.yml` doesn't grant
+  (without a `caller_version` bump): every pinned caller's runs would fail at startup (design 5.6, `SP-39`).
 - A release is never re-tagged; a broken release is fixed by a patch release.
 
 ## Commands
