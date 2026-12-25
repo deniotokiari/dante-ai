@@ -6,7 +6,14 @@ description: Writes the project summary (project.md) for a dante run. Use only w
 # project-context
 
 Write `<dir>project.md` (`<dir>` = the run's artifact folder, given by the orchestrator) from
-`templates/project.md` in this skill's directory. If `project.md` already exists, reuse it and stop.
+`templates/project.md` in this skill's directory. If `project.md` already exists, reuse it and stop, unless
+the orchestrator asks for mode `refresh`.
+
+**Mode `refresh`** (design 5.3 Context refresh, gap A2): the orchestrator found that a manifest, lockfile, CI
+file or the `dante-setup` composite changed since `project.md` was written, and gives the changed paths. Rewrite
+only the sections those paths feed: **Stack**, **Commands** (re-tag each command by the rules below), **CI and
+setup**, and the matching **Gaps** lines. Keep **Layout**, **Conventions**, **Glossary** and **UI** as they
+are, word for word, unless a changed path proves a line wrong. The same rules and limits apply.
 
 Rules:
 - **≤150 lines.** Keep the template's section headings and order. Every section is present; write `N/A` or
