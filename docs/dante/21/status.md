@@ -5,7 +5,7 @@ reason: intake asks to cut the next release of dante-ai following the CLAUDE.md 
 stage: building
 roles_done: [devops]
 skipped: [po: release, ba: release, uiux: release, sa: release, qa: release]
-pr:
+pr: 22
 qa_round: 0
 review_round: 0
 last_handled_at: 2026-12-25T14:46:14Z 8069059315
