@@ -6,11 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-25
+
 ### Upgrade notes
 
 - Re-run `/dante:init` locally: the Dependabot entry it installed before named `deniotokiari/dante-ai`, which
   matches nothing, so Dependabot never bumps dante. Init rewrites it to `"deniotokiari/dante-ai/*"`. Without
   this step this release (and later ones) won't reach the repo by Dependabot.
+
+### Rollback
+
+- Revert the Dependabot PR that bumped the pin, or re-run `/dante:init --sha <previous commit>`.
 
 ### Fixed
 

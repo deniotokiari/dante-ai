@@ -5,10 +5,10 @@ SA, DEV, DEVOPS, QA, REVIEWER), locally and in GitHub Actions. It takes an intak
 issue), picks the smallest pipeline that fits, stops for your approval of the plan, and drives the change to a
 QA-verified branch.
 
-**Status:** v0.2.0. Built: the `quick-fix`, `feature` and `release` pipelines with the roles PO, BA, UI/UX,
-SA, DEV, DEVOPS, QA and REVIEWER, locally and in GitHub Actions, and `/dante:init`. New in v0.2.0: the
-`release` pipeline (DEVOPS plans the version, CHANGELOG and release notes; after the merge a job tags it and
-creates the GitHub Release) and one "done: merged" comment on the issue after a merge. The `chore` and
+**Status:** v0.2.1. Built: the `quick-fix`, `feature` and `release` pipelines with the roles PO, BA, UI/UX,
+SA, DEV, DEVOPS, QA and REVIEWER, locally and in GitHub Actions, and `/dante:init`. New in v0.2.1: the Dependabot entry
+`/dante:init` installs now names `deniotokiari/dante-ai/*`, so targets receive pin bumps (v0.2.0 added the
+`release` pipeline and the "done: merged" comment). The `chore` and
 `product` pipelines come later. See [the design](docs/superpowers/specs/dante-ai-design.md), §7. Changes:
 [CHANGELOG](CHANGELOG.md).
 
