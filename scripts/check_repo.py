@@ -21,6 +21,9 @@ RUN_WORKFLOW = ".github/workflows/dante-run.yml"
 SETUP_TEMPLATE = "templates/actions/dante-setup/action.yml"
 DEPENDABOT_TEMPLATE = "templates/dependabot.yml"
 BLOCK_TEMPLATE = "templates/claude-md-block.md"
+CONTRACT = "scripts/caller_contract.json"
+LEVELS = {"none": 0, "read": 1, "write": 2}
+KEY_RE = re.compile(r"^( *)([A-Za-z0-9_.-]+):[ \t]*(.*?)[ \t]*$")
 USES_RE = re.compile(r"^\s*uses:\s*\S+/\.github/workflows/dante-run\.yml@__DANTE_SHA__\s+#\s*__DANTE_VERSION__\s*$", re.M)
 
 
@@ -128,6 +131,7 @@ def check(root, tag):
 
     check_cases(root, out)
     check_template(root, out)
+    check_contract(root, out)
     check_install_templates(root, out)
     check_version_pair(root, plugin, entry, out)
 
@@ -173,6 +177,163 @@ def check_template(root, out):
     if not m or not r or m.group(1) != r.group(1):
         out.append(("BAD_TEMPLATE", TEMPLATE, f"caller_version {m.group(1) if m else '?'} != CALLER_VERSION "
                                               f"{r.group(1) if r else '?'} in {RUN_WORKFLOW}"))
+
+
+def _value(text):
+    """A scalar's text without a trailing comment or quotes."""
+    v = re.sub(r"\s+#.*$", "", text or "").strip()
+    return v.strip("'\"")
+
+
+def _children(lines, i, indent):
+    """[(key, value, line index)] of the mapping under lines[i] (a key at `indent`); deeper lines are skipped."""
+    out, child = [], None
+    for j in range(i + 1, len(lines)):
+        line = lines[j]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        ind = len(line) - len(line.lstrip(" "))
+        if ind <= indent:
+            break
+        if child is None:
+            child = ind
+        if ind == child:
+            m = KEY_RE.match(line)
+            if m:
+                out.append((m.group(2), _value(m.group(3)), j))
+    return out
+
+
+def _find(lines, path):
+    """The line index of the key at `path` (a list of keys from the top level), or None."""
+    i, indent = -1, -1
+    for key in path:
+        kids = _children(lines, i, indent) if i >= 0 else \
+            [(m.group(2), _value(m.group(3)), j) for j, l in enumerate(lines)
+             if (m := KEY_RE.match(l)) and not m.group(1)]
+        hit = next((k for k in kids if k[0] == key), None)
+        if hit is None:
+            return None
+        i = hit[2]
+        indent = len(lines[i]) - len(lines[i].lstrip(" "))
+    return i
+
+
+def _perm_map(lines, i, where, out):
+    """{permission: level} under lines[i]; None after a finding."""
+    indent = len(lines[i]) - len(lines[i].lstrip(" "))
+    inline = _value(KEY_RE.match(lines[i]).group(3))
+    if inline in ("{}",):
+        return {}
+    if inline:
+        out.append(("CALLER_PERMISSIONS", where, f"permissions '{inline}': list each permission"))
+        return None
+    return {k: v for k, v, _ in _children(lines, i, indent)}
+
+
+def caller_contract(text):
+    """{'inputs': {name: {type, required}}, 'secrets': {name: {required}}} from a reusable workflow, or None."""
+    lines = text.splitlines()
+    call = _find(lines, ["on", "workflow_call"])
+    if call is None:
+        return None
+    ind = len(lines[call]) - len(lines[call].lstrip(" "))
+    out = {"inputs": {}, "secrets": {}}
+    for key, _, j in _children(lines, call, ind):
+        if key not in out:
+            continue
+        jind = len(lines[j]) - len(lines[j].lstrip(" "))
+        for name, _, k in _children(lines, j, jind):
+            props = {p: v for p, v, _ in _children(lines, k, len(lines[k]) - len(lines[k].lstrip(" ")))}
+            entry = {"required": props.get("required") == "true"}
+            if key == "inputs":
+                entry = {"type": props.get("type"), **entry}
+            out[key][name] = entry
+    return out
+
+
+def _breaking(old, new):
+    """Changes to the contract that break a caller written for `old` (design 5.11)."""
+    found = []
+    for kind in ("inputs", "secrets"):
+        o, n = old.get(kind) or {}, new.get(kind) or {}
+        for name in sorted(set(o) - set(n)):
+            found.append(f"{kind[:-1]} '{name}' removed")
+        for name, e in sorted(n.items()):
+            was = o.get(name)
+            if was is None:
+                if e.get("required"):
+                    found.append(f"new required {kind[:-1]} '{name}'")
+            else:
+                if e.get("required") and not was.get("required"):
+                    found.append(f"{kind[:-1]} '{name}' made required")
+                if kind == "inputs" and was.get("type") != e.get("type"):
+                    found.append(f"input '{name}' type {was.get('type')} -> {e.get('type')}")
+    return found
+
+
+def check_contract(root, out):
+    """Design 5.11 Contract checks (gap C5). Runs when both the reusable workflow and the caller template exist."""
+    rw, tp = root / RUN_WORKFLOW, root / TEMPLATE
+    if not (rw.is_file() and tp.is_file()):
+        return
+    run_lines = rw.read_text(errors="replace").splitlines()
+    tpl_lines = tp.read_text(errors="replace").splitlines()
+
+    # CALLER_PERMISSIONS: SP-39, a job asking for more than the caller grants fails every run at startup.
+    ti = _find(tpl_lines, ["permissions"])
+    granted = _perm_map(tpl_lines, ti, TEMPLATE, out) if ti is not None else {}
+    jobs = _find(run_lines, ["jobs"])
+    if granted is not None and jobs is not None:
+        for job, _, j in _children(run_lines, jobs, 0):
+            jind = len(run_lines[j]) - len(run_lines[j].lstrip(" "))
+            pi = next((k for key, _, k in _children(run_lines, j, jind) if key == "permissions"), None)
+            if pi is None:
+                continue
+            asked = _perm_map(run_lines, pi, f"{RUN_WORKFLOW} jobs.{job}", out) or {}
+            for perm, level in sorted(asked.items()):
+                have = granted.get(perm, "none")
+                if LEVELS.get(level, 2) > LEVELS.get(have, 0):
+                    out.append(("CALLER_PERMISSIONS", RUN_WORKFLOW,
+                                f"job '{job}' asks for {perm}: {level}, the caller template grants "
+                                f"{perm}: {have} (every pinned caller would fail at startup, SP-39)"))
+
+    # CALLER_CONTRACT: the recorded contract of the current caller_version.
+    live = caller_contract("\n".join(run_lines))
+    if live is None:
+        out.append(("CALLER_CONTRACT", RUN_WORKFLOW, "no 'on: workflow_call:' block"))
+        return
+    cp = root / CONTRACT
+    try:
+        rec = json.loads(cp.read_text())
+        assert isinstance(rec, dict) and isinstance(rec.get("caller_version"), int)
+    except (OSError, ValueError, AssertionError):
+        out.append(("CALLER_CONTRACT", CONTRACT, "missing, not valid JSON, or without an integer caller_version"))
+        return
+    m = re.search(r"^\s*CALLER_VERSION:\s*['\"]?([0-9]+)", "\n".join(run_lines), re.M)
+    if not m:
+        return  # BAD_TEMPLATE reports the missing CALLER_VERSION
+    version = int(m.group(1))
+    recorded = {"inputs": rec.get("inputs") or {}, "secrets": rec.get("secrets") or {}}
+    broken = _breaking(recorded, live)
+    if broken and version == rec["caller_version"]:
+        out.append(("CALLER_CONTRACT", RUN_WORKFLOW, f"breaking caller-contract change needs a caller_version bump: "
+                                                     f"{'; '.join(broken)}"))
+    elif live != recorded or version != rec["caller_version"]:
+        out.append(("CALLER_CONTRACT", CONTRACT, f"update scripts/caller_contract.json to the contract of "
+                                                 f"caller_version {version}"))
+
+    # CALLER_BUMP_NOTE: a bump since the last release is marked in the newest CHANGELOG section's Upgrade notes.
+    released = rec.get("released_caller_version")
+    if isinstance(released, int) and rec["caller_version"] > released:
+        cl = root / CHANGELOG
+        text = cl.read_text(errors="replace") if cl.is_file() else ""
+        sec = re.search(r"^## \[.*?(?=^## \[|\Z)", text, re.M | re.S)
+        notes = re.search(r"^### Upgrade notes\s*$(.*?)(?=^### |\Z)", sec.group(0), re.M | re.S) if sec else None
+        if not (notes and "/dante:init" in notes.group(1)):
+            out.append(("CALLER_BUMP_NOTE", CHANGELOG, f"caller_version {rec['caller_version']} > released "
+                                                       f"{released}: the newest section's '### Upgrade notes' must "
+                                                       "say to re-run `/dante:init`"))
 
 
 def check_install_templates(root, out):

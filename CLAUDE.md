@@ -51,6 +51,8 @@ does a release cut by hand. `v0.2.0` is cut by hand; later releases go through a
 - Human check before merging (the canary, design 5.11): pin `deniotokiari/dante-sandbox`'s caller to the release
   PR's head (`/dante:init --sha <head>` there), then run label → plan → `/dante approve` → draft PR →
   QA/REVIEWER → COMMENT review → one human review comment → fix push; link the sandbox issue in the PR.
+- `scripts/caller_contract.json`: set `released_caller_version` to its `caller_version` (`check_repo.py`
+  `CALLER_BUMP_NOTE` asks for the Upgrade note while it is behind).
 - A release never adds a job permission in `dante-run.yml` that `templates/workflows/dante.yml` doesn't grant
   (without a `caller_version` bump): every pinned caller's runs would fail at startup (design 5.6, `SP-39`).
 - A release is never re-tagged; a broken release is fixed by a patch release.
