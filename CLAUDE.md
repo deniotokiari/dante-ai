@@ -11,7 +11,8 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   dante-ai's own caller (`.github/workflows/dante.yml`, installed by `/dante:init`). New work on dante-ai can go
   through issues labelled `dante`. Step 5 runs in three parts: 5(a) `release` (DEVOPS, `devops-release`, the
   `release-tag` and `merged` jobs) is done: `v0.2.0` was cut by hand, and dante cut `v0.2.1` through its own `release` pipeline (#21, #22; design §7.1 step 5(a)). 5(b) `chore` (DEVOPS `devops-ci`: `ci`, `deps`, `audit`; context
-  refresh; caller-contract checks) is done (#24; sandbox #44–#48); 5(c) `product` + splitting is next. Build order:
+  refresh; caller-contract checks) is done (#24; sandbox #44–#48). 5(c) `product` + splitting (design rev 17: the `product` pipeline,
+  `gh_ops.py split` / `links`, child runs) is built, its sandbox checks pending. Build order:
   design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
