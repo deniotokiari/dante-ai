@@ -1471,6 +1471,8 @@ keeps it with its reason; QA lists its tests in `qa-report.md` and its return bl
 Resolved in step 3(a) (rev 10): C9 (`scripts/test_dante_resolve.py`, `scripts/test_dante_events.py` run in `ci.yml`).
 Partly resolved in step 3(b) (rev 11): A8 (a closed-unmerged PR now ends runs instead of acting; the
 `-r<n>` branch and stale labels remain).
+Resolved in step 5(b) (rev 16): A2, A3 (Context refresh, 5.3; `devops-ci` keeps `dante-setup` in step with
+CI setup changes), A10 (Chore pipeline, audit end state, 5.3) and C5 (5.11 Contract checks).
 Resolved in step 5(a) (rev 15): F1 (the `merged` job, 5.6; sandbox 2026-12-25: #29/#30 got one "done: merged"
 comment with the release line and lost the stage label, a re-run posted nothing, and #31/#32 got the comment
 and label cleanup only), and F7 (`SP-15`: the bump works once the `allow:` name is `<owner>/dante-ai/*`, fixed in v0.2.1).
@@ -1479,13 +1481,11 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 
 | ID | Gap | When |
 |---|---|---|
-| A2, A3 | `project.md` and `dante-setup` are not refreshed after a stack, CI or manifest change (`product` setup, CI `chore`, a sync merge) | step 5 |
 | A4 | moving `ci/**` proposals into `.github/` starts no run; the copies stay in the repo and are not linted | build (step 3) |
 | A5 | auto-merge ignores open `human-check` items | step 7 |
 | A6 | follow-ups (deferred items, non-blocking `R-n`/`QA-n`) have no home after the merge | after dogfooding |
 | A8 | a PR closed unmerged while its issue is open leaves the issue stuck, with stale labels | build (step 3) |
 | A9 | the default branch moving after ready triggers nothing; strict up-to-date blocks armed auto-merge | step 7 |
-| A10 | a `chore` audit's end state (where `health.md` lives, does the issue close) | step 5(b) |
 | A17 | SA never runs for a `chore` (a dependency upgrade across modules, a build-structure change); the orchestrator plans it alone | after dogfooding |
 | A18 | `deps` and `audit` read outdated and vulnerable dependencies only where the ecosystem's tool is installed on the runner (the `dante-setup` composite); elsewhere they say "not checked" | after dogfooding |
 | A12 | `runs[]` usage can't be written by the run itself; timed-out runs aren't counted | build (step 3) |
@@ -1500,7 +1500,6 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | A14–A16 | release tag before main CI is green (step 5(a): accepted; the release PR's checks ran on its head, 5.6 Release tag job); images in replies; QA `Head:` vs QA's own test commits | build |
 | B2–B6, B8 | project lint on artifacts; DCO/commitlint on every commit; squash disallowed; monorepos; comment language | after dogfooding, as targets report them |
 | C3, C4 | `GITHUB_TOKEN` tags skip `ci.yml`'s tag check; the marketplace pin points at a tag that exists only after the tag job; the tagged tree may differ from the canary's | step 5(a): C3 by `PIN_VERSION` / `CHANGELOG_VERSION` on every run (5.11); C4 accepted (seconds; the `merged` comment gives the manual command); the tree differs only if the PR was behind the default branch |
-| C5 | no check that a caller-contract change bumps `caller_version` and is marked breaking | step 5(b) |
 | C7–C8, C10 | where SA records dante-ai decisions (the rev tables); `evals.yml` runs on draft pushes; CLAUDE.md "design only" goes stale | build |
 | D1 | evals run in local mode only, so Actions routing (routing table, cursor, approve ordering, trust) is covered only by the canary | after step 4 |
 | D2 | spike: "blocked by" (issue dependencies) and sub-issues APIs with the App token | step 5 |
