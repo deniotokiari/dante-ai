@@ -6,7 +6,7 @@ updated: 2026-12-25
 
 # dante-ai — Design
 
-Status: active, rev 15 · Date: 2026-12-24 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 16 · Date: 2026-12-25 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -137,7 +137,8 @@ commands/
 scripts/
   automerge_gate.py      # deterministic auto-merge gate (5.12); python3 stdlib + gh; run from the pinned dante-ai checkout
   test_automerge_gate.sh # table test of the gate on canned gh output
-  check_repo.py          # dante-ai's own deterministic checks (5.9): manifests, frontmatter, version vs tag and pin/CHANGELOG, caller template
+  check_repo.py          # dante-ai's own deterministic checks (5.9): manifests, frontmatter, version vs tag and pin/CHANGELOG, caller template and contract
+  caller_contract.json   # the caller contract of the current caller_version (5.11 Contract checks)
   dante_resolve.py       # the resolve job (5.6): sender trust, event filters, <id>; writes run/id/cleanup/merged outputs
   dante_release.py       # the release-tag job (5.6): reads release-notes.md via gh api, creates the release, never re-tags
   dante_events.py        # the events step (5.6): events after the cursor with a writer flag; SELF_LOGINS lives here
@@ -445,7 +446,7 @@ files, CHANGELOG and release notes. **Never publishes or deploys** (user decisio
 
 | Skill | Purpose |
 |---|---|
-| `devops-ci` | Add or repair CI and quality checks: extend the existing CI system (GitHub Actions only if none exists; never migrate); add only checks that already run locally. **Audit mode** `[post-v0: step 5]` (report-only, for `chore` audits): CI health + outdated/vulnerable dependencies from tool output (never from memory) → `health.md`, posted by the orchestrator. |
+| `devops-ci` | Add or repair CI and quality checks: extend the existing CI system (GitHub Actions only if none exists; never migrate); add only checks that already run locally. Three modes `[post-v0: step 5(b)]`, details below: **ci** (add or repair a check), **deps** (bump dependencies with the project's package manager, never by hand-editing a lockfile), **audit** (report-only: CI health + outdated/vulnerable dependencies from tool output, never from memory → `health.md`, posted by the orchestrator). |
 | `devops-release` `[post-v0: step 5(a)]` | **Phase 1** of a release: version bump the project's way (SemVer if none; level from Conventional Commits or proposed with a reason in `plan.md`; handles a first release with no tags), `CHANGELOG.md`, and `docs/dante/<id>/release-notes.md` with front-matter `version:` (plus `publish_workflow:` when the project's release workflow accepts
 `workflow_dispatch`) and a rollback section — all in a normal release PR. Phase 2 (tag + GitHub Release after merge) is a plain shell job, not a model (5.6). Details below. |
 
@@ -477,6 +478,39 @@ files, CHANGELOG and release notes. **Never publishes or deploys** (user decisio
   the body ends with the manual publish command, if the project has one.
 - **Write limit:** the version files, `CHANGELOG.md`, the files the project rules name, and `<dir>/release-notes.md`;
   never a tag, a release or a push of its own (the orchestrator pushes).
+
+**Chores** `[post-v0: step 5(b)]` (`devops-ci`):
+- **Facts are computed:** `skills/devops-ci/scripts/chore_facts.py` (stdlib, read-only) prints JSON: the CI
+  systems found and their files (`.github/workflows/*.yml`, `.gitlab-ci.yml`, `.circleci/config.yml`,
+  `Jenkinsfile`, `azure-pipelines.yml`, …), the manifests and lockfiles by ecosystem (`pyproject.toml`,
+  `requirements*.txt`, `package.json`, `Cargo.toml`, `go.mod`, `Gemfile`, …), whether
+  `.github/actions/dante-setup/action.yml` exists, and `context_paths` (the paths whose change makes
+  `project.md` stale). With `--since <sha>` it also prints `stale: true|false` and the changed context paths.
+- **ci mode:** extend the existing CI system (GitHub Actions only if there is none; never migrate). Add only a
+  check that already runs locally: DEVOPS runs its command first and records the command and exit code in
+  its summary. A new check must pass on the branch; if it reports findings on today's code, DEVOPS returns
+  `needs-input` ("<check> reports <n> findings: fix them in this PR (default) or add the check without
+  them?"); "fix them" adds a DEV task to `plan.md`. When the change alters the CI's setup steps (runtime,
+  install, cache), DEVOPS also updates the `dante-setup` composite by the CI-copy rule (5.8) (gap A3).
+- **deps mode:** bump with the ecosystem's own command (`pip install -U` + the project's pin/lock step,
+  `npm install <pkg>@<v>`, `cargo update -p`, …) so the lockfile is the tool's output; never a major version
+  unless the intake names it (majors found go to `plan.md` as deferred); then run the test suite once and
+  report the result. DEV fixes breakage in the next task.
+- **audit mode:** read-only for the project: CI config (the checks it runs, and whether each one runs
+  locally: DEVOPS runs it), outdated dependencies (the ecosystem's command, e.g. `pip list --outdated`,
+  `npm outdated --json`), vulnerable dependencies (the ecosystem's audit tool if installed, e.g. `pip-audit`,
+  `npm audit --json`; else "not checked: <tool> not available"), each with the command and its exit code.
+  Writes `<dir>health.md` from `templates/health.md`: a summary line, the checks table, and findings `F-n`
+  (severity, evidence, a suggested issue title). Nothing from memory: a claim without tool output is left out.
+- **Write limit:** ci and deps: the `files:` of the task line in `plan.md` (in Actions, a `.github/<p>` path is
+  written as `<dir>ci/<p>`); audit: only `<dir>health.md`. Never a commit or a push of its own, and never
+  `plan.md`: DEVOPS returns majors it left out as `deferred:` items, and the orchestrator adds them to
+  `plan.md` (Must / deferred); a "fix them" answer makes the orchestrator append a `owner: dev` task (the
+  human chose the wider scope in that answer, so the plan gate isn't re-opened).
+- **Commands in Actions:** package-manager and audit commands get no allow rule; they go through auto mode
+  like any command (rev 10: the classifier stays on for untrusted issue text), and a refusal stops the run
+  with `retry | stop`, posted (`SP-40`; if refused, `deps` and `audit` run locally only). The tools themselves
+  come from the `dante-setup` composite (gap A18).
 
 **Workflow files in Actions** (user decision): the Claude App token can't push `.github/workflows/**`.
 In Actions, DEVOPS writes proposed `.github/**` files (workflows and the `dante-setup` composite alike) to
@@ -519,7 +553,7 @@ decline is never declined again for the same reason.
 | `feature` | new endpoint, new screen | PO → BA → (UI/UX if UI) → SA | DEV → QA → REVIEW |
 | `product` `[post-v0: step 5]` | new app/system from scratch | PO → BA → (UI/UX if UI) → SA | DEVOPS (setup) → DEV → QA → REVIEW, or split |
 | `release` `[post-v0: step 5(a)]` | "release v1.2" | orchestrator writes `plan.md` | DEVOPS phase 1 → REVIEW → release PR (phase 2 on merge) |
-| `chore` `[post-v0: step 5]` | add CI, upgrade deps, audit | (SA if deps, build structure or >1 module change) | CI/quality → DEVOPS → QA → REVIEW · dependency upgrade → DEVOPS bump, DEV fixes breakage → QA → REVIEW · audit → DEVOPS report-only (no QA, no review) |
+| `chore` `[post-v0: step 5(b)]` | add CI, upgrade deps, audit | orchestrator writes `plan.md` (audit: no plan) | ci → DEVOPS → QA → REVIEW · deps → DEVOPS bump, DEV fixes breakage → QA → REVIEW · audit → DEVOPS report-only (no plan gate, QA, review or PR) |
 
 - **Task owners:** in every pipeline, the build step is the orchestrator walking `tasks.md` (or `plan.md`
   tasks) in order and handing each task to its `owner:` subagent (DEV or DEVOPS). The pipeline table names
@@ -532,7 +566,7 @@ decline is never declined again for the same reason.
 - REVIEW = REVIEWER inside the fix loop (5.2 QA). The `release` pipeline has no QA; its review covers the
   version bump and CHANGELOG only, and release PRs never auto-merge.
 - A `chore` audit changes nothing outside `docs/dante/**`: no plan gate, no PR. The orchestrator posts
-  `health.md` and the run ends.
+  `health.md` and the run ends (Chore pipeline, below).
 
 **Release pipeline** `[post-v0: step 5(a)]`:
 - **Classify:** an intake that asks to cut, prepare or publish a release (or names a version to release).
@@ -552,6 +586,39 @@ decline is never declined again for the same reason.
   (nothing missing that a user would notice, nothing invented); the notes have Upgrade notes and Rollback;
   the project's release rules are met. Release PRs never auto-merge (5.12).
 - **After the merge:** the release tag job (5.6), never a model.
+
+**Chore pipeline** `[post-v0: step 5(b)]`:
+- **Classify:** an intake whose whole ask is upkeep, of one kind, kept as `chore_kind:` in `status.md`:
+  `ci` (add or repair CI or a quality check: tests in CI, lint, format, type check, caching, pinning actions);
+  `deps` (upgrade named dependencies, or "the outdated ones"); `audit` (a health report, nothing changed).
+  Upkeep mixed with a behavior change is `quick-fix` or `feature`, with the upkeep as `owner: devops` tasks.
+  The orchestrator runs `chore_facts.py` at classify time. A `ci` or `deps` ask with nothing to act on
+  (no manifest for `deps`) is declined with that reason.
+- **Plan (ci, deps):** `intake.md` as for `quick-fix`; `plan.md` with 1–3 `AC-n` from the intake (`ci`: "the
+  <check> runs in <CI system> on push and pull request and passes on this branch"; `deps`: "<dep> is at
+  <version, or the newest within its major> in <manifest> and <lockfile>, and the test suite passes"), the
+  facts (CI files, manifests), and tasks: `ci`: `T-1 … | owner: devops | files: <CI files, the dante-setup
+  composite when setup steps change>`; `deps`: `T-1 Bump <deps> | owner: devops | files: <manifests,
+  lockfiles>` and `T-2 Fix breakage from the bump | owner: dev | done when: the test suite passes` (a no-op
+  when nothing broke). `skipped`: `po, ba, uiux, sa: chore` (SA for a chore is gap A17). Override at the plan
+  gate: `chore` → `feature` as for `quick-fix`.
+- **Build (ci, deps):** as `quick-fix`: sync, Walk tasks (`owner: devops` → DEVOPS with `devops-ci`), QA,
+  REVIEW (normal mode; the `ci/` proposals are in scope), Done. **`<dir>ci/` is code:** in every rule that
+  looks at changes "outside `<dir>`" (the Draft PR check, QA and review staleness, human commits since QA),
+  changes under `<dir>ci/` count as outside. In Actions the PR body lists the `ci/` files to
+  move into `.github/` (5.2 DEVOPS).
+- **Audit (gap A10):** no plan gate. Step 3 creates the branch, `status.md` and `project.md`, sets
+  `stage: building`, and dispatches DEVOPS (audit mode). The orchestrator commits `<dir>health.md`
+  (`dante(<id>): audit`) and pushes, posts its summary and findings table (`post --kind status`, with a link
+  to `health.md` on `dante/<id>`), sets `stage: done` (committed: no PR will derive it), removes the stage
+  label and closes the issue as completed (`gh-collab` `close`). `health.md` lives on `dante/<id>`, which no PR
+  merges; the comment is the record. A human opens an issue per finding to act on. A reopened audit issue
+  runs the audit again (a new `runs` line; `health.md` is overwritten). Locally: the same on `dante/local-*`,
+  without the post and the close.
+- **Context refresh (gaps A2, A3):** after Build Start's sync and after every DEVOPS dispatch, the
+  orchestrator runs `chore_facts.py --since <the last commit that touched project.md>`; `stale: true` →
+  `project-context` in mode `refresh` rewrites `project.md` (stack, commands, CI and setup) and the
+  orchestrator commits it (`dante(<id>): project refresh`). This holds in every pipeline, not only `chore`.
 
 **Splitting large intakes** `[post-v0: step 5]` (user decision: children unlabeled): `sa-tasks` slices are part of the parent's
 plan. After `/dante approve`, the orchestrator creates the sub-issues **without** the `dante` label, each
@@ -620,7 +687,7 @@ plans against the merged code of the slices it depends on. Locally, slices are r
   handled, never the wall clock; empty = none; 5.6), `parent`, `branch` (when not `dante/<id>`),
   `runs[]` (one line per run: run id, date, turns, cost or tokens as the action reports them). Body:
   question table `Q-n | from | to | question | answer | status`, deviations log. Readers tolerate missing
-  optional fields. `done` is derived from GitHub (merged PR), not committed: merges happen outside runs, so the
+  optional fields. `chore_kind` (`ci | deps | audit`, for `chore`) `[post-v0: step 5(b)]`. `done` is derived from GitHub (merged PR), not committed (a `chore` audit, which has no PR, commits it): merges happen outside runs, so the
   `status.md` that lands on main shows `in-review`, and the gate's last result is in its PR comment.
 - **Labels** mirror the stage: `dante` (opt-in), `dante:needs-input`, `dante:awaiting-approval`,
   `dante:building`, `dante:in-review`. At most one stage label at a time (`planning` and `done` have none), rewritten from `status.md` each run.
@@ -1023,6 +1090,18 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   job is added to the caller template without a `caller_version` bump; older callers keep working without it,
   and the release's Upgrade notes say "optional: re-run `/dante:init` to get <what>". `caller_version` changes
   only when an older caller would break.
+- **Contract checks** `[post-v0: step 5(b)]` (gap C5), in `check_repo.py` on every run:
+  - `CALLER_PERMISSIONS`: every permission a job of `dante-run.yml` asks for is granted, at that level or
+    higher, by the caller template's `permissions:` (`SP-39`: otherwise every pinned caller fails at startup);
+  - `CALLER_CONTRACT`: `scripts/caller_contract.json` records the contract of the current `caller_version`
+    (the `workflow_call` inputs with type and `required`, the secrets with `required`). A breaking difference
+    (an input or secret removed, a new required one, one made required, a type changed) with the same
+    `CALLER_VERSION` → "breaking caller-contract change needs a `caller_version` bump". Any other difference,
+    or a `CALLER_VERSION` other than the file's `caller_version` → "update `scripts/caller_contract.json`".
+  - `CALLER_BUMP_NOTE` (the "marked breaking" half): the file also holds `released_caller_version`, the
+    caller version of the last release. While `caller_version` is greater, the first version section of
+    `CHANGELOG.md` (`[Unreleased]`, or the release being cut) must have `### Upgrade notes` naming
+    `/dante:init`. A release PR sets `released_caller_version` to `caller_version` (dante-ai's release rules).
 - **Upgrades:** within a major, Dependabot opens a PR bumping the caller's SHA and `# vX.Y.Z` comment, with the
   release notes in its body; a human merges it (workflow files never auto-merge; projects that auto-merge
   Dependabot PRs must exclude dante-ai). Dependabot's default cooldown holds a new release back 3 days, so targets
@@ -1145,10 +1224,10 @@ the PR except where noted; roles read only their own `<id>` (and the parent's, 5
 | `review.md` | REVIEWER | orchestrator, DEV, gate | line 1 `Verdict: PASS \| FAIL`, `Round:`, `Head:`, `Risk:` + `Risk-reasons:` `[post-v0: step 7]` (absent until then), checklist, `R-n` | overwritten each round |
 | `ci/<path>` | DEVOPS (Actions) | human, who moves it into `.github/` | the proposed file as is | until moved |
 | `release-notes.md` `[post-v0: step 5(a)]` | DEVOPS (`devops-release`) | release tag job (at the merge commit) | front-matter `version:` (SemVer, no `v`), optional `publish_workflow:` (file name); body = the GitHub Release text with `### Upgrade notes` and `### Rollback` | merged with the release PR |
-| `health.md` `[post-v0: step 5]` | DEVOPS (audit mode) | orchestrator (posts it) | tool output summary | no PR (5.3) |
+| `health.md` `[post-v0: step 5(b)]` | DEVOPS (audit mode) | orchestrator (posts its summary) | summary line, checks table (command, exit code, result), findings `F-n` (severity, evidence, suggested issue title) | on `dante/<id>`, never merged (5.3 Chore pipeline) |
 
 **`status.md` front-matter** (5.5): `dante_version`, `pipeline`, `reason`, `stage`
-(`planning | needs-input | awaiting-approval | building | in-review | done`), `roles_done[]`, `skipped[]`, `pr`,
+(`planning | needs-input | awaiting-approval | building | in-review | done`), `roles_done[]`, `skipped[]`, `pr`, `chore_kind`,
 `qa_round`, `review_round`, `automerge` `[post-v0: step 7]`, `last_handled_at` (`created_at` + id),
 `parent`, `branch`, `runs[]`. Readers tolerate missing optional fields.
 
@@ -1183,7 +1262,8 @@ Hidden marker `<!-- dante:<kind>:<id> -->` as the last line of dante's own comme
 id, created_at, author, body, writer, command}]}`; a `review` event also has `state`, a `review_comment` event
 `path`, `line`, `review_id` and `in_reply_to` (the thread's root comment). `gh_ops.py` ops: `post`, `label`,
 `ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`,
-`merged` `[post-v0: step 5(a)]` (`--issue`, `--pr`, `--note-file`: the `release-tag` job's note).
+`merged` `[post-v0: step 5(a)]` (`--issue`, `--pr`, `--note-file`: the `release-tag` job's note), `close`
+`[post-v0: step 5(b)]` (`--issue`; closes it as completed, a no-op when closed; a `chore` audit's end).
 `reply` answers one event once: `--issue`, `--event-id`, and the marker `<!-- dante:reply:<issue>:<event id> -->`.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
@@ -1286,7 +1366,20 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
    in `CLAUDE.md`, the `release` eval case; then `v0.2.0` by hand, the Dependabot bump (F7, `SP-15`), and
    dante's first release of dante-ai;
    (b) **chore:** CI/quality, dependency upgrade, audit (`devops-ci` audit mode, `health.md`, A10), A2/A3, C5;
+   built as `devops-ci` (three modes, `chore_facts.py`, `templates/health.md`), the `chore` pipeline in the
+   orchestrator (classify, plan, audit end state, context refresh), `project-context` mode `refresh`,
+   `gh_ops.py close`, `check_repo.py` `CALLER_PERMISSIONS` / `CALLER_CONTRACT` with
+   `scripts/caller_contract.json`, and the `chore-ci` and `chore-audit` eval cases;
    (c) **product + splitting:** DEVOPS setup, sub-issues and "blocked by" (`SP-23`, D2).
+   **Done when (b):**
+   - the unit tests for `chore_facts.py`, `gh_ops.py close` and the new `check_repo.py` findings pass in `ci.yml`;
+   - the `chore-ci` eval case passes (a fixture without CI ends at `in-review` with a workflow that runs its
+     tests, QA PASS, `review.md`, and DEVOPS inside its write limit), the `chore-audit` case passes (stage
+     `done`, `health.md` with commands and exit codes, nothing changed outside `<dir>`), and the other cases
+     still pass;
+   - in the sandbox: a `ci` chore reaches a ready PR with its workflow under `<dir>ci/`; a `deps` chore
+     reaches a ready PR whose lockfile or pin is the tool's output; an audit issue gets one health comment, is
+     closed, and has no PR.
    **Done when (a):**
    - the unit tests for `release_facts.py`, `dante_release.py`, `gh_ops.py merged`, `dante_resolve.py` on
      `pull_request: closed`, and the new `check_repo.py` findings pass in `ci.yml`;
@@ -1348,6 +1441,7 @@ scratch run.
 | SP-22 | A `GITHUB_TOKEN`-created release doesn't start workflows, and `gh workflow run` does | 5.6 Release tag | notes list the manual command | 5 | partly (2026-12-25, sandbox run 51764213546): the `v0.1.1` tag and release made by `release-tag` started no workflow (the sandbox `ci.yml` runs on every `push`); the `gh workflow run` half waits for the dispatch (`SP-39`) |
 | SP-23 | The "blocked by" (issue dependencies) and sub-issues APIs work with the App token | 5.3 Splitting | not decided: choose at the spike | 5 | |
 | SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | yes (2026-12-25): the sandbox caller pinned to dante-ai PR #14's head `72c282e` before its merge ran the whole release (sandbox #29, #30) |
+| SP-40 | Auto mode in Actions allows a `deps` bump (`pip install -U …`, `npm install <pkg>@<v>`) and an audit tool (`pip-audit`, `npm audit`) | 5.2 DEVOPS Chores | `deps` and `audit` locally only; Actions declines them with "run it locally" | 5(b) | |
 | SP-39 | A caller that grants no `actions: write` still runs every job of a `dante-run.yml` whose `release-tag` job asks for it (or every run fails at startup) | 5.6 Permissions, 5.11 Optional caller additions | leave the publish dispatch out; the notes list the command | 5(a) | no (2026-12-25, sandbox run 51765786543): `startup_failure`, no job ran → fallback taken; a release never adds a job permission the caller doesn't grant (5.6) |
 | SP-25 | A token for the separate gate job can `gh pr merge --auto --match-head-commit` | 5.6 Gate job | `GITHUB_TOKEN` with `pull-requests: write` (its merge push then doesn't trigger push workflows) | 7 | |
 | SP-26 | `--match-head-commit` holds at merge time, not only when arming; who the merge actor is | 5.12 | none in design: re-plan the gate | 7 | |
@@ -1392,6 +1486,8 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | A8 | a PR closed unmerged while its issue is open leaves the issue stuck, with stale labels | build (step 3) |
 | A9 | the default branch moving after ready triggers nothing; strict up-to-date blocks armed auto-merge | step 7 |
 | A10 | a `chore` audit's end state (where `health.md` lives, does the issue close) | step 5(b) |
+| A17 | SA never runs for a `chore` (a dependency upgrade across modules, a build-structure change); the orchestrator plans it alone | after dogfooding |
+| A18 | `deps` and `audit` read outdated and vulnerable dependencies only where the ecosystem's tool is installed on the runner (the `dante-setup` composite); elsewhere they say "not checked" | after dogfooding |
 | A12 | `runs[]` usage can't be written by the run itself; timed-out runs aren't counted | build (step 3) |
 | F2 | a build past ~50 min stops at `timeout_minutes` (App token life, `SP-10`) and needs a human comment to continue | after dogfooding (split at the draft PR) |
 | F3 | live check a2 (a non-writer comment) has never run: no second account; covered by unit tests only | when a second account exists |
