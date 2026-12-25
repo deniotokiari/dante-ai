@@ -5,7 +5,7 @@ updates:
     schedule:
       interval: weekly
     allow:
-      - dependency-name: deniotokiari/dante-ai
+      - dependency-name: "deniotokiari/dante-ai/*"
     ignore:
-      - dependency-name: deniotokiari/dante-ai
+      - dependency-name: "deniotokiari/dante-ai/*"
         update-types: ["version-update:semver-major"]

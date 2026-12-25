@@ -157,8 +157,11 @@ The PR body says:
 - **Dependabot**, by outcome:
   - `created` or `added`: weekly PRs bump the pin within a major version.
   - `present`: an entry already exists.
+  - `renamed`: the entry named `deniotokiari/dante-ai`, which matches no dependency (Dependabot names it
+    `deniotokiari/dante-ai/.github/workflows/dante-run.yml`), so Dependabot never bumped dante; it now names
+    `"deniotokiari/dante-ai/*"`.
   - `existing-github-actions`: an existing `github-actions` entry already bumps dante-ai, majors included.
-    To limit it, add `- dependency-name: deniotokiari/dante-ai` with `update-types: ["version-update:semver-major"]`
+    To limit it, add `- dependency-name: "deniotokiari/dante-ai/*"` with `update-types: ["version-update:semver-major"]`
     under that entry's `ignore:`.
   - `renovate`: Renovate config found, so Dependabot was left alone; have Renovate bump
     `deniotokiari/dante-ai` within a major.

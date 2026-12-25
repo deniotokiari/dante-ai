@@ -195,9 +195,11 @@ def check_install_templates(root, out):
         m = re.search(r"^\s*uses:\s*([^/\s]+/[^/\s]+)/\.github/", caller.read_text(errors="replace"), re.M) \
             if caller.is_file() else None
         want = m.group(1) if m else None
-        if not want or not re.search(r"^\s*-\s*dependency-name:\s*" + re.escape(want) + r"\s*$", t, re.M):
+        # Dependabot names the dependency <repo>/.github/workflows/dante-run.yml, so only <repo>/* matches it.
+        if not want or not re.search(r"""^\s*-\s*dependency-name:\s*(['"]?)""" + re.escape(want + "/*")
+                                     + r"\1\s*(#.*)?$", t, re.M):
             out.append(("BAD_INSTALL_TEMPLATE", DEPENDABOT_TEMPLATE,
-                        f"the allow entry must name the caller template's repo ({want or '?'})"))
+                        f"the allow entry must be the caller template's repo as {want or '?'}/*"))
     t = text.get(BLOCK_TEMPLATE)
     if t is not None:
         if t.count("<!-- dante:begin -->") != 1 or t.count("<!-- dante:end -->") != 1:
