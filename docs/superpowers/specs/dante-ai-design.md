@@ -628,8 +628,10 @@ decline is never declined again for the same reason.
 - **Classify:** a new app, service, CLI or library built from scratch: the repo has no source yet, or the
   intake asks for a new standalone component. A new behavior in an existing product is `feature`. Override at
   the plan gate: `feature` ↔ `product` (same roles; only the setup rules below differ).
-- **Planning:** as `feature` (PO with MoSCoW, BA, UI/UX if UI, SA). SA writes the stack ADR when the repo has
-  no source (5.2 SA), confirmed at the plan gate. `sa-tasks` orders the setup tasks first: `T-1 owner: dev` the
+- **Planning:** as `feature` (PO with MoSCoW, BA, UI/UX if UI, SA). The orchestrator runs `chore_facts.py` at
+  classify time and passes its JSON to SA. SA writes the stack ADR when the repo has no source (5.2 SA),
+  confirmed at the plan gate. An override `feature` ↔ `product` re-runs SA to add or drop the setup tasks.
+  `sa-tasks` orders the setup tasks first (in `S-1` when it slices; every other slice depends on `S-1`): `T-1 owner: dev` the
   project skeleton (manifest, entry point, one passing test, the test command in `README.md`), then, when the
   facts list no CI, `T-2 owner: devops` CI that runs that test command (`devops-ci` mode `ci`; in Actions a
   proposal under `<dir>ci/`), then the feature tasks.
@@ -640,32 +642,43 @@ decline is never declined again for the same reason.
 `product`, when `tasks.md` has a `## Slices` section with two or more slices (`sa-tasks`: more than ~8 tasks or
 more than one independently releasable slice), the plan lists them (`S-n`, title, tasks, `depends on:`) and the
 plan gate covers the split.
-- **Actions, on `/dante approve`:** the orchestrator commits the planning artifacts on `dante/<parent>` and
+- **Actions, on `/dante approve`:** the orchestrator commits the planning artifacts on `dante/<parent>` with
+  `stage: building` and `split: pending` (a resume with `split: pending` re-runs the split, never Walk tasks) and
   runs `gh_ops.py split` with the slices: one issue per slice, **without** the `dante` label, title
   `<parent title> — S-n <slice title>`, body = the slice's tasks, the `AC-n` they cover, a link to
   `docs/dante/<parent>/` on `dante/<parent>`, a "Blocked by #…" line, and the marker
   `<!-- dante:child:<parent>:S-n -->`. Each becomes a sub-issue of the parent, with GitHub "blocked by" links
   from `depends on:`. Idempotent: a slice whose marked child already exists is not created again. If the
   sub-issue or dependency API refuses (`SP-23`), the body lines stay the only links and a Deviations line says
-  so. Then `plan.md` `## Slices` records each child's number, `status.md` gets `children:` and
-  `stage: done` (committed: the parent has no PR), the parent gets a checklist comment (`- [ ] #<child> S-n
+  so (`split` prints the children and the refusals; it writes only to issues it created, with dante's marker,
+  and the links between them). Then, in one commit, `plan.md` `## Slices` records each child's number, and
+  `status.md` gets `children:`, `stage: done` (committed: the parent has no PR) and loses `split:`; the parent gets a checklist comment (`- [ ] #<child> S-n
   <title>`, "add the `dante` label to a child to start it"), the stage label is removed, and the run ends.
-  The parent stays open; a human closes it when the children are done.
-- **A child run** starts when a human adds `dante`. Its parent comes from `gh_ops.py links` (the sub-issue
-  parent, else the marker in its body, written by dante). **Blockers:** if a "blocked by" issue (API, else
-  the body line) is still open at the first run, the orchestrator posts "blocked by #… (open); comment
-  `/dante start` to start anyway" (`status` marker `blocked`) and ends with no branch; a later writer comment
-  `/dante start` starts it. **Plan:** no planning roles (`skipped: po, ba, uiux, sa: slice S-n of #<parent>`);
+  The parent stays open; a human closes it when the children are done. A later writer comment on the parent
+  gets the checklist again, with each child's state; nothing else runs (a new slice needs a new issue).
+- **A child run** starts when a human adds `dante` (or comments `/dante start`). An issue is a child only when
+  `gh_ops.py links` finds dante's marker in a body that dante wrote **and** the parent's `status.md` on
+  `origin/dante/<parent>` lists it in `children:`; the sub-issue API only confirms. Any other issue, a sub-issue
+  of a human's parent included, gets a normal run. **Blockers:** at a run with no `dante/<child>` branch yet,
+  if a "blocked by" issue (API and body line, together) is still open and no writer event is a bare
+  `/dante start`, the orchestrator posts (or edits: marker kind `blocked`) "blocked by #… (open); comment
+  `/dante start` to start anyway" and ends with no branch and no label change. A later run starts once the
+  blockers are closed, or on `/dante start`. **Plan:** no planning roles (`skipped: po, ba, uiux, sa: slice S-n of #<parent>`);
   the orchestrator writes `intake.md` (the slice, linking the parent) and `plan.md` from the parent's
   artifacts: the slice's task lines copied verbatim (same `T-n`, unticked), the `AC-n` lines they cover copied
   from the parent's `requirements.md`, the parent's pipeline. `status.md` records `parent` and `slice`.
   **Branch:** `dante/<child>` from `origin/dante/<parent>`, then a sync merge of the default branch, so the
   plan is against the merged code of the slices it depends on, and the parent's artifacts land with the first
-  child that merges. The parent's `requirements.md` and `architecture.md` are fixed input for DEV, QA and
-  REVIEWER (read from `<root>/<parent>/`). Plan feedback revises the child's `plan.md`; a scope change is an
-  `escalate` to a `feature` run for the child alone. Each child passes its own plan gate and review.
+  child that merges. The child's `plan.md` is the source of its `AC-n` and tasks (ticks go
+  there); the parent's `requirements.md` and `architecture.md` are read-only context for DEV, QA and REVIEWER
+  ("fixed; scope = `plan.md`"), and the parent's `tasks.md` is never passed. `<root>/<parent>/` counts like
+  `<dir>` (excluded) in the Draft PR, staleness and human-commit rules and in REVIEWER's diff; `<dir>ci/` still
+  counts as outside. Plan feedback revises the child's `plan.md`; a human override "use the feature pipeline"
+  at the child's plan gate runs PO, BA and SA in `<dir>` with the parent's artifacts as input (`parent:`
+  stays). Each child passes its own plan gate and review.
 - **Locally:** no sub-issues. After `/dante:approve` the run builds every slice in `depends on:` order on one
-  branch (Walk tasks takes the tasks slice by slice).
+  branch (Walk tasks takes the tasks slice by slice; `sa-tasks` numbers tasks so `T-n` order agrees), with one
+  QA and one review at the end.
 
 ### 5.4 Human gates
 
@@ -702,8 +715,8 @@ plan gate covers the split.
 
 ### 5.5 State (no database)
 
-- **Branch:** `dante/<id>`, created only by the orchestrator: from `dante/<parent>` for a child issue (parent
-  from its sub-issue link), else from the default branch. Never re-created once a PR for it was merged or closed:
+- **Branch:** `dante/<id>`, created only by the orchestrator: from `dante/<parent>` for a child issue (a child
+  as 5.3 Splitting defines it), else from the default branch. Never re-created once a PR for it was merged or closed:
   a reopened issue whose PR was closed unmerged continues on `dante/<id>-r<n>` (n = 2, 3, …; `status.md`
   records the branch), reusing the planning artifacts. A merged `dante/<id>` is deleted by the repo's
   "Automatically delete head branches" setting, which `/dante:init` recommends.
@@ -724,8 +737,8 @@ plan gate covers the split.
   question table `Q-n | from | to | question | answer | status`, deviations log. Readers tolerate missing
   optional fields. `chore_kind` (`ci | deps | audit`, for `chore`) `[post-v0: step 5(b)]`. `done` is derived from GitHub (merged PR), not committed (a `chore` audit, which has no PR, commits it): merges happen outside runs, so the
   `status.md` that lands on main shows `in-review`, and the gate's last result is in its PR comment.
-- `parent`, `slice` (`S-n`) for a child run and `children` (`S-n #<n>, …`) for a split parent
-  `[post-v0: step 5(c)]`; a split parent, like an audit, commits `stage: done`.
+- `parent`, `slice` (`S-n`) for a child run, and `children` (`S-n #<n>, …`) and `split` (`pending` while it
+  runs) for a split parent `[post-v0: step 5(c)]`; a split parent, like an audit, commits `stage: done`.
 - **Labels** mirror the stage: `dante` (opt-in), `dante:needs-input`, `dante:awaiting-approval`,
   `dante:building`, `dante:in-review`. At most one stage label at a time (`planning` and `done` have none), rewritten from `status.md` each run.
   Removing `dante` stops the run: later events skip (job `if:`). The `unlabeled` event itself, from a writer,
