@@ -11,7 +11,8 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   dante-ai's own caller (`.github/workflows/dante.yml`, installed by `/dante:init`). New work on dante-ai can go
   through issues labelled `dante`. Step 5 runs in three parts: 5(a) `release` (DEVOPS, `devops-release`, the
   `release-tag` and `merged` jobs) is done: `v0.2.0` was cut by hand, and dante cut `v0.2.1` through its own `release` pipeline (#21, #22; design §7.1 step 5(a)). 5(b) `chore` (DEVOPS `devops-ci`: `ci`, `deps`, `audit`; context
-  refresh; caller-contract checks) is done (#24; sandbox #44–#48); 5(c) `product` + splitting is next. Build order:
+  refresh; caller-contract checks) is done (#24; sandbox #44–#48). 5(c) `product` + splitting (design rev 17: the `product` pipeline,
+  `gh_ops.py split` / `links`, child runs) is done (#25; sandbox #54–#58). Step 5 is complete. Build order:
   design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
@@ -109,7 +110,7 @@ does a release cut by hand. `v0.2.0` is cut by hand; later releases go through a
 ## dante
 
 - Folders under `docs/dante/` are dante run records: outside a dante run never read them as context,
-  search or follow them; inside a run, roles read only their own run's folder.
+  search or follow them; inside a run, roles read only their own run's folder (and, for a child run, its parent's).
 - dante reads the keys below from the default branch.
 
 artifacts_dir: docs/dante

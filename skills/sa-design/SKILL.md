@@ -19,7 +19,10 @@ One per decision: `## ADR-n: <title>` with **Context**, **Options** (at least tw
 project's format instead; in this build that is outside your write limit, so write it in `architecture.md`
 and add a `docs` task (sa-tasks) to move it.
 
-For an empty repo, pick the stack in an ADR; it is confirmed by the human at the plan gate.
+For an empty repo (the `product` pipeline: the orchestrator passes `chore_facts.py`'s JSON; no manifests and
+no source), pick the stack in an ADR: language and version, package manager, test framework, layout; prefer
+the standard library and the ecosystem's default tools, and say why in Options. It is confirmed by the human
+at the plan gate.
 
 ## Checklist (applicable items produce output; the rest on one `N/A: …` line)
 

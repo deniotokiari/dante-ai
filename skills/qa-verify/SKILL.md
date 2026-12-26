@@ -10,7 +10,8 @@ branch, round `<n>`, and any DEV **disputes** of your tests (`QA-n: dispute: <re
 
 ## Steps
 
-1. **Test plan first, before reading the diff.** From the `AC-n` list (in `requirements.md`, else `plan.md`;
+1. **Test plan first, before reading the diff.** From the `AC-n` list (in this run's `requirements.md`, else
+   `plan.md`; a parent run's `requirements.md` given to a child run is context only, never the AC source;
    ignore every `AC-n` item that ends with `dropped: <reason>`: it is out of scope, never tested or failed),
    map each `AC-n` to one of: an existing test, a new acceptance test, or a check (a command and its expected output).
 2. **Run** the project's test, lint and build commands (`project.md` Commands; skip `N/A`) and every check in

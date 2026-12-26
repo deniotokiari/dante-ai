@@ -21,5 +21,12 @@ Write `<dir>tasks.md`: a short intro line, then one line per task, **exactly** i
 - `owner: devops` only for CI, build or release files; everything else is `owner: dev`.
 - IDs are never renumbered or reused. On a re-run, keep existing `T-n`; a task that goes out of scope stays,
   with ` dropped: <reason>` at the end of its line.
-- `## Slices` only when there are more than ~8 tasks or more than one independently releasable slice: each
-  `S-n` lists its tasks and `depends on: S-…` (or none).
+- `## Slices` only when there are more than ~8 tasks or more than one independently releasable slice (a
+  slice becomes its own GitHub issue and PR, design 5.3 Splitting), at most 10 slices, one line each, exactly:
+  `- S-n <title> | tasks: T-…, T-… | depends on: S-…, … (or none)`. Every task is in exactly one slice; a
+  slice's tasks are consecutive `T-n`, and slices are numbered so each depends only on lower `S-n` (then `T-n`
+  order is a valid build order). Each slice is releasable alone: it ends with its own tests passing.
+- **`product` pipeline** (design 5.3): the setup tasks come first. `T-1 owner: dev`: the project skeleton
+  (manifest, entry point, one passing test, the test command in `README.md`); then, when the orchestrator's
+  facts list no CI, `T-2 owner: devops`: CI that runs that test command (`covers: enabling`). With slices,
+  the setup tasks are in `S-1` and every other slice depends on `S-1`.

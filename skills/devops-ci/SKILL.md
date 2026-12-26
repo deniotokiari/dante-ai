@@ -23,7 +23,7 @@ around.
 
 ## Mode `ci`: add or repair a check
 
-1. Read the task line in `plan.md` (`files:`, `tests:`, `done when:`) and `project.md`'s Commands and CI
+1. Read the task line in `tasks.md` if it exists, else `plan.md` (`files:`, `tests:`, `done when:`) and `project.md`'s Commands and CI
    sections. Run `<facts>`.
 2. **Extend the existing CI system** (the one `<facts>` lists; GitHub Actions only when there is none). Never
    migrate to another system, never add a second one.
