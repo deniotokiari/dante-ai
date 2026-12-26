@@ -6,7 +6,7 @@ updated: 2026-12-25
 
 # dante-ai — Design
 
-Status: active, rev 17 · Date: 2026-12-25 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 18 · Date: 2026-12-26 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -536,8 +536,9 @@ Writes: CI config (or proposals), version files, CHANGELOG, `release-notes.md`, 
 
 | Skill / file | Purpose |
 |---|---|
-| `.claude/skills/dante-audit` | Runs only from the weekly job or when a human invokes it, never inside a dante run (its description says so). Reads the latest eval report and opens at most one improvement PR (5.9). Checklist: one hypothesis per PR; each change cites the failing case; general rules only (no fixture names); smallest diff; never delete cases or loosen checks or touch `evals/`. No failures → no PR. |
-| `evals/judge.md` | Rubric prompt (binary items) given to a fresh `claude -p` with only the artifacts. Advisory. |
+| `.claude/skills/dante-audit` | Runs only from the weekly job or when a human invokes it, never inside a dante run (its description says so). Reads the latest eval report and opens at most one improvement PR (5.9). Checklist: one hypothesis per PR; each change cites the failing case; general rules only (no fixture names); smallest diff; never delete cases or loosen checks or touch `evals/`. No failures → no PR. `[step 6]` It first sorts every non-PASS case: **infra** (`ERROR`, `BUDGET`, or a step log that shows an API error, a usage limit or a tool-call parse error) never gets a PR; **behavior** (a FAIL whose step logs and artifacts show dante doing the wrong thing). It fixes the first behavior case only, in `skills/`, `agents/`, `commands/` or `templates/`, runs `check_repo.py`, and opens the PR with `scripts/audit_pr.py` (its own folder), the only write it may make. |
+| `.claude/skills/dante-audit/scripts/audit_pr.py` `[step 6]` | Opens the improvement PR: refuses a change outside `skills/ agents/ commands/ templates/` (so never `evals/`, `.github/`, `scripts/`, `.claude/`), refuses when an open PR from a `dante-audit/` branch exists (at most one), then branch `dante-audit/<YYYYMMDD>-<case>` from the default branch, one commit, push, `gh pr create`. Stdlib, tested. |
+| `evals/judge.md` | Rubric prompt (binary items) given to a fresh `claude -p` with only the artifacts. Advisory. `[step 6]` Items `J-n`, each answered `yes`, `no` or `n/a` with one line of evidence; `scripts/evals_judge.py` builds the prompt (the case's steps, every file of its run folder up to a size cap, the diff stat) and parses the answer. |
 
 ### 5.3 Pipelines
 
@@ -1094,7 +1095,18 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
 - **Weekly / manual** `[post-v0: step 6]`: full run → `dante-audit` (invoked by name; its description keeps it out of dante runs)
   reads the report → at most one improvement PR (opened with
   the App token so `evals.yml` runs on it). The before/after numbers come from `evals.yml` reports, never
-  from text the audit writes.
+  from text the audit writes. Built (rev 18) as `.github/workflows/weekly.yml`: `schedule` (Mondays 04:00 UTC)
+  and `workflow_dispatch` (optional `cases`); job `evals` runs `evals/run.sh --keep` on the default branch with
+  the judge on (`DANTE_EVAL_JUDGE=1`), uploads the reports and case repos, and writes the report to the job
+  summary; job `audit` (after it, even when cases failed) downloads them and runs `claude-code-action` with
+  "/dante-audit <report dir> <case repos dir> <run URL>", `audit_pr.py` allow-listed by path. The PR body
+  gives the "before" as the weekly run's outcome for the case (its URL); the "after" is the `evals.yml`
+  comment on the PR.
+- **Judge** `[step 6]`: with `DANTE_EVAL_JUDGE=1`, after a case's checks (PASS or FAIL, when a run id exists)
+  the runner gives `evals_judge.py prompt`'s output to a fresh `claude -p --max-turns 3` (no plugin, no
+  tools), parses it with `evals_judge.py parse`, saves `judge.md` in the case's report folder and adds a row to
+  the report's `## Judge (advisory)` table (`yes/applicable`, the `no` items). It never changes an outcome or
+  the exit code; a judge that fails to answer is recorded as "no answer".
 - A human reviews and merges. Nothing self-merges in dante-ai: the gate refuses every PR in a repo whose
   `.claude-plugin/plugin.json` on the default branch names `dante`, and `dante-audit` PRs aren't `dante/<id>` branches. Add case
   subsets, re-runs or run-history signals only when the suite grows past ~8 cases or results flip in practice.
@@ -1471,7 +1483,9 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
    **Done when (all of step 5):** an eval case per pipeline passes; a dante-ai release is cut through the `release`
    pipeline after a canary pass; the first Dependabot bump of dante-ai's own caller after `v0.2.0` merges
    (SHA + version comment on a reusable workflow, `SP-15` confirmed in practice).
-6. **Self-improvement:** judge, weekly run, `dante-audit` improvement PR.
+6. **Self-improvement:** judge, weekly run, `dante-audit` improvement PR. Built as `evals/judge.md`,
+   `scripts/evals_judge.py`, the judge step in `evals/run.sh`, `.github/workflows/weekly.yml`,
+   `.claude/skills/dante-audit/` (`SKILL.md`, `scripts/audit_pr.py`) (rev 18).
    **Done when:** a weekly run produces a report and, for a failing case, one improvement PR whose
    before/after numbers come from `evals.yml`.
 7. **Auto-merge:** disarm step + gate job, `automerge_gate.py` + its test (incl. risk cases: each category
