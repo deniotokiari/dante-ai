@@ -69,6 +69,12 @@ jobs:
           path: evals/reports/
           if-no-files-found: ignore
 
+      # A case may leave an unreadable file behind (a test of a permission error, PR 28's evals run): the
+      # upload cannot zip it and fails the job, so make everything readable first.
+      - name: Make the case repos readable
+        if: always()
+        run: chmod -R u+rwX "$RUNNER_TEMP/eval-repos" 2>/dev/null || true
+
       - name: Upload the case repos
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

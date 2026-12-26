@@ -65,6 +65,26 @@ class Order(unittest.TestCase):
         self.assertLess(p.index("status.md"), p.index("arch-a.md"))
 
 
+class Replies(unittest.TestCase):
+    def test_each_step_result_is_shown_capped_and_in_order(self):
+        d, case = repo_with_run()
+        out = Path(tempfile.mkdtemp())
+        (out / "step-1.json").write_text(json.dumps({"result": "Plan ready. Comment /dante:approve to build."}))
+        (out / "step-2.json").write_text(json.dumps({"result": "r" * 9000}))
+        (out / "step-3.json").write_text("not json")
+        p = j.prompt(case, d, "docs/dante/local-x", "main", rubric="R", steps_dir=out)
+        replies = p.split("## What dante told the human", 1)[1].split("## Run folder", 1)[0]
+        self.assertIn("### Step 1", replies)
+        self.assertIn("Comment /dante:approve to build.", replies)
+        self.assertLess(replies.index("### Step 1"), replies.index("### Step 2"))
+        self.assertIn("[cut at", replies)
+        self.assertIn("(no reply)", replies)
+
+    def test_no_steps_dir_has_no_section(self):
+        d, case = repo_with_run()
+        self.assertNotIn("What dante told", j.prompt(case, d, "docs/dante/local-x", "main", rubric="R"))
+
+
 class Parse(unittest.TestCase):
     def test_counts_yes_over_applicable_and_lists_no(self):
         out = j.parse("J-1: yes — every AC cites G-1\nJ-2: no — T-3 covers nothing\nJ-3: n/a — no UI\n"
