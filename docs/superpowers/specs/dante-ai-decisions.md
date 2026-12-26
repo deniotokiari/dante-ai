@@ -260,3 +260,13 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Split crash safety (builder check) | `split: pending` committed before `split`; a resume re-runs the idempotent split, never Walk tasks | `stage: building` alone (a resume would build every slice on the parent branch) | Claude |
 | `/dante start` (builder check) | a writer's bare `/dante start` anywhere on a child with no branch; the blocked notice is edited in place; no events-file change (a branchless child has no cursor) | a `blocked_at` field and a newer-than rule in `dante_events.py` | Claude |
 | Child inputs (builder check) | the child's `plan.md` is the scope; the parent's `requirements.md` / `architecture.md` are read-only context; the parent's `tasks.md` is never passed | passing the parent's requirements as the AC source (QA would check other slices) | Claude |
+
+**Rev 18 decisions** (step 6 design, self-improvement, 2026-12-26; the user asked Claude to make these calls):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Judge input | the case's steps, its run folder's files (size-capped) and the diff stat, built by `evals_judge.py`; a fresh `claude -p` with no plugin and no tools | letting the judge explore the repo (it would grade what it found, not what dante wrote) | Claude |
+| Judge answers | `yes` / `no` / `n/a` per `J-n` with one evidence line; advisory only, in its own report section | a score that gates the run (the design keeps mechanical checks as the gate) | Claude |
+| Infra vs behavior | the audit never opens a PR for `ERROR`, `BUDGET` or a step log showing an API error, usage limit or tool-call parse error | fixing any FAIL (an API flake would become a prompt change) | Claude |
+| Audit writes | one allow-listed script, `audit_pr.py`, enforcing the path limit, one open audit PR, and the branch name | letting the model run `git push` / `gh pr create` (auto mode refuses writes in Actions; the limits would be prose) | Claude |
+| Weekly shape | one workflow, two jobs (evals, then audit), on the default branch; the report also goes to the job summary | reusing `evals.yml` (it is PR-scoped and takes cases from the base SHA) | Claude |
