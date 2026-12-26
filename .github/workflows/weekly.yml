@@ -30,6 +30,7 @@ jobs:
     timeout-minutes: 180
     outputs:
       code: ${{ steps.run.outputs.code }}
+      fails: ${{ steps.run.outputs.fails }}
     env:
       CLAUDE_CODE_VERSION: "2.1.345" # the version the pinned claude-code-action runs
     steps:
@@ -56,6 +57,9 @@ jobs:
           echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           r=$(sed -n 's/^report: //p' "$RUNNER_TEMP/evals.out" | tail -1)
           if [ -n "$r" ] && [ -f "$r" ]; then cat "$r" >> "$GITHUB_STEP_SUMMARY"; else echo "no report was written" >> "$GITHUB_STEP_SUMMARY"; fi
+          # Only FAIL rows can be behavior failures; ERROR and BUDGET are infra and never get a PR (design 5.2).
+          f=0; if [ -n "$r" ] && [ -f "$r" ]; then f=$(grep -c '^| [a-z0-9-]* | FAIL |' "$r" || true); fi
+          echo "fails=${f:-0}" >> "$GITHUB_OUTPUT"
 
       - name: Upload the reports
         if: always()
@@ -77,8 +81,9 @@ jobs:
 
   audit:
     needs: evals
-    # Runs when cases failed too (that is when it has work); a run with no FAIL ends with "no PR".
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.audit) && needs.evals.outputs.code != '' && needs.evals.outputs.code != '0' }}
+    # Runs only when the report has a FAIL row: with only ERROR or BUDGET (e.g. a usage limit) there is nothing it
+    # may fix, and it would spend credits when the limit is already hit.
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.audit) && needs.evals.outputs.fails != '' && needs.evals.outputs.fails != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
