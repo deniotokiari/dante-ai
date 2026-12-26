@@ -5,6 +5,8 @@
 # Usage: bash evals/run.sh [--keep] [<case> ...]      (default: every case in evals/cases/)
 #   --keep                 keep each case's temp repo (its path is printed)
 #   DANTE_EVAL_CASES_DIR   read cases from this directory instead of evals/cases/
+#   DANTE_EVAL_JUDGE=1     also run the advisory judge (evals/judge.md) on each case with a run id; its results go to
+#                          the report's "Judge (advisory)" section and never change an outcome or the exit code
 #
 # Per case it prints one of: PASS <case> | FAIL <case>: <check> (one line per failed check) | BUDGET <case>: step <n>
 #   | ERROR <case>: step <n>: <message> (the session itself failed, e.g. a usage limit; counts as a failure)
@@ -124,6 +126,8 @@ except Exception: print("no JSON output")' "$out/step-$n.json" | head -1)"
     fi
   done < <(block "$file" checks)
 
+  if [ "${DANTE_EVAL_JUDGE:-0}" = 1 ]; then judge_case "$file" "$name" "$repo" "$id" "$out"; fi
+
   if [ ${#failed[@]} -eq 0 ]; then
     echo "PASS $name"; echo "| $name | PASS | id \`$id\` |" >> "$REPORT"
   else
@@ -131,6 +135,19 @@ except Exception: print("no JSON output")' "$out/step-$n.json" | head -1)"
     echo "| $name | FAIL | $(IFS=';'; echo "${failed[*]}") |" >> "$REPORT"; FAILS=$((FAILS+1))
   fi
   if [ $KEEP = 1 ]; then echo "  kept: $repo"; else rm -rf "$repo"; fi
+}
+
+# --- the advisory judge (design 5.9) -------------------------------------------------------------
+judge_case() {  # judge_case <case file> <name> <repo> <id> <out>
+  local file="$1" name="$2" repo="$3" id="$4" out="$5" empty row
+  python3 -I "$ROOT/scripts/evals_judge.py" prompt --case "$file" --repo "$repo" --dir "docs/dante/$id" \
+    > "$out/judge-prompt.md" 2> "$out/judge.err" || true
+  empty="$(mktemp -d "${TMPDIR:-/tmp}/dante-judge.XXXX")"
+  (cd "$empty" && claude -p --tools "" --max-turns 3 < "$out/judge-prompt.md") > "$out/judge.md" 2>> "$out/judge.err" || true
+  rm -rf "$empty"
+  row="$(python3 -I "$ROOT/scripts/evals_judge.py" parse --in "$out/judge.md" --case "$name" 2>/dev/null |
+         python3 -I -c 'import json,sys; print(json.load(sys.stdin)["row"])' 2>/dev/null)" || true
+  echo "${row:-| $name | no answer | - |}" >> "$REPORT_DIR/judge.rows"
 }
 
 # --- main ---------------------------------------------------------------------------------------
@@ -142,5 +159,9 @@ for c in "${cases[@]}"; do
   run_case "$c"
 done
 rm -f "$HELPERS"
+if [ -s "$REPORT_DIR/judge.rows" ]; then
+  printf '\n## Judge (advisory)\n\n| case | yes / applicable | no |\n|---|---|---|\n' >> "$REPORT"
+  cat "$REPORT_DIR/judge.rows" >> "$REPORT"
+fi
 echo "report: $REPORT"
 if [ $FAILS -gt 0 ]; then exit 1; elif [ $BUDGETS -gt 0 ]; then exit 3; else exit 0; fi

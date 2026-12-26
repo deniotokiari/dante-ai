@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Self-improvement for dante-ai itself (design step 6): an advisory judge (`evals/judge.md`, `DANTE_EVAL_JUDGE=1`
+  in `evals/run.sh`), the `weekly` workflow (every case with the judge, Mondays or by hand), and the repo-local
+  `dante-audit` skill, which turns the first behavior failure into at most one improvement PR
+  (`audit_pr.py`). Nothing changes for target repos.
 - The `product` pipeline (design step 5(c)): a new app, CLI or library from scratch. SA writes a stack ADR for
   an empty repo and puts the setup tasks first (a DEV skeleton with one passing test, then DEVOPS CI);
   `project.md` is refreshed after every task.

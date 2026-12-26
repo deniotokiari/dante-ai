@@ -30,7 +30,8 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   `actions/dante-setup/action.yml`, `dependabot.yml`, `claude-md-block.md`.
 - `evals/fixtures/`: tiny sample repos used to check behavior with `claude -p --plugin-dir .`. They have no
   `CLAUDE.md` (design §8 C2).
-- `.claude/skills/`: skills for developing dante-ai itself (not shipped): `docs-garden`.
+- `.claude/skills/`: skills for developing dante-ai itself (not shipped): `docs-garden`, `dante-audit` (the
+  weekly improvement PR, design 5.9; `scripts/audit_pr.py` is its only write).
 - `evals/cases/<name>.md`: behavior cases (fixture, `setup` / `steps` / `checks` blocks; format in design §5.9),
   run by `evals/run.sh`. Reports go to `evals/reports/` (gitignored). `.github/workflows/evals.yml` runs them on
   PRs and posts one advisory comment (`scripts/evals_report.py`).
@@ -67,13 +68,16 @@ does a release cut by hand. `v0.2.0` is cut by hand; later releases go through a
   - `python3 -I -m unittest discover -s skills/gh-collab/scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s skills/devops-release/scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s skills/devops-ci/scripts -p 'test_*.py'`
+  - `python3 -I -m unittest discover -s .claude/skills/dante-audit/scripts -p 'test_*.py'`
   - `bash .claude/skills/docs-garden/tests/test_check.sh`: must end with PASS (the finding lines before it
     come from test fixtures and are expected).
   - `python3 -I .claude/skills/docs-garden/scripts/check_docs.py --informational STALE`
 - Scripts are Python with only the standard library; run them as `python3 -I <script>`.
-- Behavior checks: `bash evals/run.sh [--keep] [<case> …]` (default: every case). Each step is a new
+- Behavior checks: `bash evals/run.sh [--keep] [<case> …]` (default: every case; `DANTE_EVAL_JUDGE=1` adds the
+  advisory judge, `evals/judge.md` via `scripts/evals_judge.py`). Each step is a new
   `claude -p` session on a fixture copy. It uses model credits and is not in `ci.yml`; outcomes `PASS` /
   `FAIL` / `BUDGET` / `ERROR`, exit 0 / 1 / 3. `--keep` keeps the temp repo for inspection.
+  `.github/workflows/weekly.yml` runs every case with the judge each Monday (or by hand), then `dante-audit`.
 
 ## Source-of-truth docs
 

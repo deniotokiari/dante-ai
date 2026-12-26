@@ -150,19 +150,21 @@ templates/               # files written into target repos only
 evals/
   fixtures/<name>/       # tiny zero-dependency sample repos
   cases/*.md             # intake + scripted replies + checks
-  run.sh                 # eval runner
+  run.sh                 # eval runner (DANTE_EVAL_JUDGE=1: also the judge, via scripts/evals_judge.py)
   judge.md               # rubric prompt for the advisory judge
   reports/               # gitignored; uploaded as workflow artifacts
 .claude/skills/
   dante-audit/           # repo-local only, not shipped to target repos; description excludes dante runs
+                         #   SKILL.md, scripts/audit_pr.py (+ test): the audit's only write
   docs-garden/           # repo-local docs hygiene; may run in dante runs (helps DEV keep active docs current)
 .github/
   workflows/ci.yml         # deterministic checks, the required status check (5.9)
   workflows/dante-run.yml  # reusable workflow (on: workflow_call); shipped interface, called by every target at a release SHA
   workflows/dante.yml      # this repo's own caller, produced by /dante:init (dogfooding), never hand-edited
   workflows/evals.yml
+  workflows/weekly.yml     # Mondays + manual: every case with the judge, then dante-audit (5.9)
   dependabot.yml           # bumps claude-code-action in dante-run.yml and this repo's own caller
-  CODEOWNERS               # evals/**, scripts/**, skills/*/scripts/** and .github/**
+  CODEOWNERS               # evals/**, scripts/**, skills/*/scripts/**, .github/** and .claude/skills/dante-audit/**
 README.md  LICENSE  CHANGELOG.md   # README includes privacy (5.2 Frozen intake) and uninstall (5.8)
 docs/
 ```

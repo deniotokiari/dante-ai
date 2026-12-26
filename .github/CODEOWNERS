@@ -3,3 +3,4 @@
 /scripts/ @deniotokiari
 /skills/*/scripts/ @deniotokiari
 /.github/ @deniotokiari
+/.claude/skills/dante-audit/ @deniotokiari
