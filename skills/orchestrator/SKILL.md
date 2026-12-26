@@ -268,8 +268,11 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
 8. **chore:** write `<dir>intake.md` as for quick-fix. `ci` and `deps` → **Plan gate**; `audit` → **Chore
    audit** (below), with no plan gate.
 
-9. **child** (Actions only; the Child check found it): create `dante/<id>` from `origin/dante/<parent>`
-   (not the default branch), then sync it (Build, Start step 2), then `<dir>`. `status.md`: the parent's
+9. **child** (Actions only; the Child check found it), in this order, before writing anything:
+   `git switch -c dante/<id> origin/dante/<parent>` (not the default branch); then the **sync** of Build, Start
+   step 2 (`git merge origin/<default> …`, with its conflict rule), so the plan reads the merged code of the
+   slices it depends on; then check `git merge-base --is-ancestor origin/<default> HEAD` succeeds (else stop
+   with `retry | stop`: "sync failed"); then create `<dir>`. `status.md`: the parent's
    `pipeline`, `reason: slice <S-n> of #<parent>`, `parent: <parent>`, `slice: <S-n>`, `skipped: po, ba,
    uiux, sa: slice <S-n> of #<parent>`. Run `project-context`. Write `<dir>intake.md` as for quick-fix with
    `## Problem` = the slice line and "Part of #<parent>; plan: `<root>/<parent>/plan.md`", then **Plan gate**
