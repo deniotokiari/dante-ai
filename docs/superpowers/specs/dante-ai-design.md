@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [.claude-plugin/, skills/, agents/, commands/, templates/, evals/, scripts/, .github/, .claude/skills/dante-audit/]
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # dante-ai — Design
@@ -1100,7 +1100,7 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   from text the audit writes. Built (rev 18) as `.github/workflows/weekly.yml`: `schedule` (Mondays 04:00 UTC)
   and `workflow_dispatch` (optional `cases`); job `evals` runs `evals/run.sh --keep` on the default branch with
   the judge on (`DANTE_EVAL_JUDGE=1`), uploads the reports and case repos, and writes the report to the job
-  summary; job `audit` (after it, even when cases failed) downloads them and runs `claude-code-action` with
+  summary; job `audit` (after it, only when the report has a `FAIL` row: `ERROR` and `BUDGET` are infra) downloads them and runs `claude-code-action` with
   "/dante-audit <report dir> <case repos dir> <run URL>", `audit_pr.py` allow-listed by path. The PR body
   gives the "before" as the weekly run's outcome for the case (its URL); the "after" is the `evals.yml`
   comment on the PR.
