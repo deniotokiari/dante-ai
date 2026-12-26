@@ -141,7 +141,7 @@ except Exception: print("no JSON output")' "$out/step-$n.json" | head -1)"
 judge_case() {  # judge_case <case file> <name> <repo> <id> <out>
   local file="$1" name="$2" repo="$3" id="$4" out="$5" empty row
   python3 -I "$ROOT/scripts/evals_judge.py" prompt --case "$file" --repo "$repo" --dir "docs/dante/$id" \
-    > "$out/judge-prompt.md" 2> "$out/judge.err" || true
+    --steps-dir "$out" > "$out/judge-prompt.md" 2> "$out/judge.err" || true
   empty="$(mktemp -d "${TMPDIR:-/tmp}/dante-judge.XXXX")"
   (cd "$empty" && claude -p --tools "" --max-turns 3 < "$out/judge-prompt.md") > "$out/judge.md" 2>> "$out/judge.err" || true
   rm -rf "$empty"
