@@ -48,6 +48,10 @@ def opts(**kw):
 
 class Open(unittest.TestCase):
     def setUp(self):
+        env = mock.patch.dict(os.environ)  # CI sets GITHUB_REPOSITORY; only test_pins_repo_in_actions wants it
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("GITHUB_REPOSITORY", None)
         t = tempfile.mkdtemp()
         self.report = Path(t) / "report.md"
         self.report.write_text(REPORT)
