@@ -7,6 +7,11 @@ merge must leave every byte it does not own untouched. Ops print JSON.
   python3 -I dante_init.py pin --version <x.y.z> [--sha <40 hex>]
   python3 -I dante_init.py checks --repo <owner/name> --branch <default branch>
   python3 -I dante_init.py write --sha <40 hex> --label <label> [--artifacts-dir D] [--prompt-paths P]
+                                [--automerge --codeowner <login>]
+  python3 -I dante_init.py automerge-settings --repo <owner/name> --branch <b> [--check <name> …] [--apply]
+  python3 -I dante_init.py merge-token --repo <owner/name> (--file <path> | --env <VAR>) [--delete-file]
+
+merge-token reads the token itself and never prints it: it goes to `gh secret set` on stdin.
 """
 import argparse
 import fnmatch
@@ -91,17 +96,26 @@ def _merge_block(new_lines, old_lines, key, keep):
     return new_lines[:nb[0]] + merged + new_lines[nb[1]:]
 
 
-def render_caller(template, sha, label, existing):
-    """The caller from the template, pinned to `sha # label`; inputs and extra secrets kept from `existing`."""
+AUTOMERGE_COMMENTED = '      # automerge: "on"\n'
+
+
+def render_caller(template, sha, label, existing, automerge=False):
+    """The caller from the template, pinned to `sha # label`; inputs and extra secrets kept from `existing`.
+    `automerge` turns the `automerge: "on"` input on (otherwise an existing value is kept)."""
     if not SHA_RE.match(sha or ""):
         raise ValueError(f"not a 40-hex commit SHA: {sha!r}")
     if not LABEL_RE.match(label or ""):
         raise ValueError(f"bad version label: {label!r}")
     out = template.replace("__DANTE_SHA__", sha).replace("__DANTE_VERSION__", label)
+    if automerge:
+        if AUTOMERGE_COMMENTED not in out:
+            raise ValueError("the caller template has no commented automerge input")
+        out = out.replace(AUTOMERGE_COMMENTED, AUTOMERGE_COMMENTED.replace("# ", "", 1))
     if not existing:
         return out
     lines, old = out.split("\n"), existing.split("\n")
-    lines = _merge_block(lines, old, "with", lambda k: k != "caller_version")
+    lines = _merge_block(lines, old, "with", lambda k: k != "caller_version"
+                         and not (automerge and k.lstrip("# ") == "automerge"))
     lines = _merge_block(lines, old, "secrets", lambda k: True)
     return "\n".join(lines)
 
@@ -260,8 +274,8 @@ SECRETS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
 TITLE_CHECK = re.compile(r"action-semantic-pull-request|pr-title|commitlint")
 
 
-def _gh_run(args):
-    p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60)
+def _gh_run(args, stdin=None, env=None):
+    p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60, input=stdin, env=env)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -409,20 +423,182 @@ def run_checks(run_gh, repo, branch, workflow_texts):
     return warn
 
 
+# --- auto-merge setup (design 5.8, 5.12): local only, with the person's own gh login ---------------
+
+RULESET_NAME = "dante auto-merge backstops"
+LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+CODEOWNERS = ".github/CODEOWNERS"
+CODEOWNERS_PLACES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")  # where GitHub looks, in order
+CODEOWNED = ("/.github/", "**/CODEOWNERS", "/.claude/", "**/CLAUDE.md")
+
+
+def codeowners_text(login):
+    return ("# dante auto-merge backstop (design 5.12): changes to automation and agent instructions need a\n"
+            "# code owner's review, even when dante's gate is wrong. Written by /dante:init --automerge.\n"
+            + "".join(f"{p} @{login}\n" for p in CODEOWNED))
+
+
+def _check_names(run_gh, repo, branch):
+    """Names of the checks that ran on the branch head and on its last merged PRs' heads (CI often runs only
+    on pull requests), dante's own jobs left out."""
+    refs = [branch]
+    st, prs = _get(run_gh, f"repos/{repo}/pulls?state=closed&base={branch}&sort=updated&direction=desc&per_page=10")
+    if st == 200 and isinstance(prs, list):
+        refs += [p["head"]["sha"] for p in prs if p.get("merged_at") and SHA_RE.match((p.get("head") or {})
+                                                                                         .get("sha") or "")][:5]
+    names = set()
+    for ref in refs:
+        st, runs = _get(run_gh, f"repos/{repo}/commits/{ref}/check-runs?per_page=100")
+        if st == 200 and isinstance(runs, dict):
+            names |= {c.get("name") for c in runs.get("check_runs") or [] if c.get("name")}
+    return sorted(n for n in names if not n.startswith("dante"))
+
+
+def automerge_settings(run_gh, repo, branch, checks, apply):
+    """Plan (or, with `apply`, make) the settings auto-merge needs: "Allow auto-merge", and a ruleset on the
+    default branch with the missing rules among a required status check and Code Owner review. Never changes
+    an existing rule. Returns the plan; `blocked` says why nothing can be done, `needs: "checks"` asks the
+    person to pick required checks from `candidates`."""
+    res = {"allow_auto_merge": "on", "ruleset": "present", "required_checks": [], "code_owner_review": False,
+           "candidates": [], "needs": None, "blocked": None}
+
+    def block(why):
+        res["blocked"] = why
+        return res
+
+    st, info = _get(run_gh, f"repos/{repo}")
+    if st != 200 or not isinstance(info, dict):
+        return block(f"could not read {repo} (HTTP {st})")
+    st, rules = _get(run_gh, f"repos/{repo}/rules/branches/{branch}")
+    if st == 402:
+        return block("rulesets need a public repository or a paid plan (GitHub Pro, Team); without a required "
+                     "check the gate refuses every PR")
+    if st != 200 or not isinstance(rules, list):
+        return block(f"could not read the rules of {branch} (HTTP {st})")
+    for rule in rules:
+        t, par = rule.get("type"), rule.get("parameters") or {}
+        if t == "merge_queue":
+            return block(f"{branch} uses a merge queue: the gate refuses it (design 5.12)")
+        if t == "required_status_checks":
+            res["required_checks"] += [c.get("context") for c in par.get("required_status_checks") or []
+                                       if c.get("context")]
+        if t == "pull_request" and par.get("require_code_owner_review"):
+            res["code_owner_review"] = True
+    res["candidates"] = _check_names(run_gh, repo, branch)
+    for c in checks:
+        if c not in res["candidates"]:
+            raise ValueError(f"{c!r} is not a check that ran on {branch}: pick from {res['candidates']}")
+    need_checks = not res["required_checks"]
+    need_rules = need_checks or not res["code_owner_review"]
+    need_flag = not info.get("allow_auto_merge")
+    if need_rules:
+        res["ruleset"] = "needed"
+    if need_flag:
+        res["allow_auto_merge"] = "needed"
+    if not (need_rules or need_flag):
+        return res
+    if not (info.get("permissions") or {}).get("admin"):
+        return block(f"changing {repo}'s settings needs admin access")
+    if need_rules:
+        st, sets = _get(run_gh, f"repos/{repo}/rulesets")
+        if st == 200 and any(s.get("name") == RULESET_NAME for s in sets or []):
+            return block(f"a ruleset named {RULESET_NAME!r} exists but does not apply to {branch} as needed "
+                         "(disabled, or rules removed): fix or delete it in Settings → Rules")
+    if need_checks and not checks:
+        if not res["candidates"]:
+            return block(f"no CI check has run on {branch}: add CI first (a `chore` issue: \"add CI\"), then "
+                         "run init again")
+        res["needs"] = "checks"
+        return res
+    if not apply:
+        return res
+    if need_flag:
+        rc, _, err = run_gh(["api", "-X", "PATCH", f"repos/{repo}", "--input", "-"],
+                            stdin=json.dumps({"allow_auto_merge": True}))
+        if rc != 0:
+            raise LookupError(f"could not turn on auto-merge: {err.strip()[:200]}")
+        res["allow_auto_merge"] = "set"
+    if need_rules:
+        new = []
+        if need_checks:
+            new.append({"type": "required_status_checks", "parameters": {
+                "strict_required_status_checks_policy": False, "do_not_enforce_on_create": False,
+                "required_status_checks": [{"context": c} for c in checks]}})
+            res["required_checks"] = list(checks)
+        if not res["code_owner_review"]:
+            new.append({"type": "pull_request", "parameters": {
+                "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": False,
+                "require_code_owner_review": True, "require_last_push_approval": False,
+                "required_review_thread_resolution": False}})
+            res["code_owner_review"] = True
+        body = {"name": RULESET_NAME, "target": "branch", "enforcement": "active",
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": new}
+        rc, _, err = run_gh(["api", "-X", "POST", f"repos/{repo}/rulesets", "--input", "-"], stdin=json.dumps(body))
+        if rc != 0:
+            raise LookupError(f"could not create the ruleset: {err.strip()[:200]}")
+        res["ruleset"] = "created"
+    return res
+
+
+TOKEN_RE = re.compile(r"^(github_pat_|ghp_)[A-Za-z0-9_]{20,255}$")
+
+
+def merge_token(run_gh, repo, value):
+    """Check a DANTE_MERGE_TOKEN candidate and store it as the repo secret. The value goes only into the
+    token's own `gh` calls (GH_TOKEN) and `gh secret set` on stdin; no message or return value holds it."""
+    token = (value or "").strip()
+    if not token:
+        raise ValueError("the token is empty")
+    if not TOKEN_RE.match(token):
+        raise ValueError("this is not a GitHub token (github_pat_… or ghp_…)")
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    env["GH_TOKEN"] = token
+    rc, out, err = run_gh(["api", "user"], env=env)
+    if rc != 0:
+        m = re.search(r"HTTP ([0-9]{3})", err or "")
+        raise ValueError(f"GitHub rejected the token (HTTP {m.group(1) if m else '?'}); is it expired?")
+    who = json.loads(out or "{}")
+    login = who.get("login") or ""
+    if who.get("type") != "User":
+        raise ValueError(f"the token belongs to {login or 'an unknown account'}, a bot: use a human writer's token")
+    rc, _, _ = run_gh(["api", f"repos/{repo}/pulls?per_page=1"], env=env)
+    if rc != 0:
+        raise ValueError(f"the token can't read {repo}'s pull requests: give it access to this repository, "
+                         "with Pull requests and Contents: read and write")
+    st, perm = _get(run_gh, f"repos/{repo}/collaborators/{login}/permission")
+    if st != 200 or (perm or {}).get("permission") not in ("admin", "maintain", "write"):
+        raise ValueError(f"{login} has no write access to {repo}: the gate merges only with a writer's token")
+    rc, _, err = run_gh(["secret", "set", "DANTE_MERGE_TOKEN", "--repo", repo], stdin=token)
+    if rc != 0:
+        raise LookupError(f"gh secret set failed: {(err or '').replace(token, '***').strip()[:200]}")
+    return {"set": True, "owner": login, "kind": "fine-grained" if token.startswith("github_pat_") else "classic"}
+
+
 # --- write ----------------------------------------------------------------------------------------
 
 def _read(p):
     return p.read_text() if p.is_file() else None
 
 
-def write(root, sha, label, artifacts_dir, prompt_paths):
-    """Write the four install files into `root`; report which changed. Same inputs twice → nothing changes."""
+def write(root, sha, label, artifacts_dir, prompt_paths, automerge=False, codeowner=None):
+    """Write the four install files into `root` (and, with `automerge`, CODEOWNERS when the repo has none);
+    report which changed. Same inputs twice → nothing changes."""
     root = Path(root)
+    owners, owners_text = "skipped", None
+    if automerge:
+        if not LOGIN_RE.match(codeowner or ""):
+            raise ValueError(f"--automerge needs --codeowner <GitHub login>, got {codeowner!r}")
+        found = next((p for p in CODEOWNERS_PLACES if (root / p).is_file()), None)
+        if found:
+            owners = f"existing:{found}"
+        else:
+            owners, owners_text = "created", codeowners_text(codeowner)
     setup_created = not (root / SETUP).is_file()
     renovate = any((root / p).is_file() for p in RENOVATE)
     dep, outcome = merge_dependabot(_read(root / DEPENDABOT), DEPENDABOT_TEMPLATE.read_text(), renovate)
     texts = [  # all computed before anything is written: an error leaves the tree as it was
-        (CALLER, render_caller(CALLER_TEMPLATE.read_text(), sha, label, _read(root / CALLER))),
+        (CALLER, render_caller(CALLER_TEMPLATE.read_text(), sha, label, _read(root / CALLER), automerge)),
+        (CODEOWNERS, owners_text),
         (SETUP, SETUP_TEMPLATE.read_text() if setup_created else None),
         (DEPENDABOT, dep),
         (CLAUDE_MD, merge_claude_md(_read(root / CLAUDE_MD), BLOCK_TEMPLATE.read_text(),
@@ -435,7 +611,9 @@ def write(root, sha, label, artifacts_dir, prompt_paths):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text(text)
             changed.append(rel)
-    return {"changed": changed, "dependabot": outcome, "setup_created": setup_created}
+    if owners == "created" and CODEOWNERS not in changed:
+        owners = "present"
+    return {"changed": changed, "dependabot": outcome, "setup_created": setup_created, "codeowners": owners}
 
 
 def main(argv=None):
@@ -453,6 +631,19 @@ def main(argv=None):
     ck = sub.add_parser("checks")
     ck.add_argument("--repo", required=True)
     ck.add_argument("--branch", required=True)
+    w.add_argument("--automerge", action="store_true")
+    w.add_argument("--codeowner")
+    am = sub.add_parser("automerge-settings")
+    am.add_argument("--repo", required=True)
+    am.add_argument("--branch", required=True)
+    am.add_argument("--check", action="append", default=[])
+    am.add_argument("--apply", action="store_true")
+    mt = sub.add_parser("merge-token")
+    mt.add_argument("--repo", required=True)
+    src = mt.add_mutually_exclusive_group(required=True)
+    src.add_argument("--file")
+    src.add_argument("--env")
+    mt.add_argument("--delete-file", action="store_true")
     a = ap.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print("dante_init: /dante:init runs locally only, never in GitHub Actions", file=sys.stderr)
@@ -467,8 +658,22 @@ def main(argv=None):
             wf = root / ".github/workflows"
             texts = [p.read_text(errors="replace") for p in sorted(wf.glob("*.y*ml"))] if wf.is_dir() else []
             res = run_checks(_gh_run, a.repo, a.branch, texts)
+        elif a.op == "automerge-settings":
+            res = automerge_settings(_gh_run, a.repo, a.branch, a.check, a.apply)
+        elif a.op == "merge-token":
+            if a.file:
+                path = Path(a.file).expanduser()
+                if not path.is_file():
+                    raise ValueError(f"no file {path}")
+                value = path.read_text()
+            else:
+                value = os.environ.get(a.env) or ""
+            res = merge_token(_gh_run, a.repo, value)
+            if a.file and a.delete_file:
+                path.unlink()
+                res["deleted"] = str(path)
         else:
-            res = write(root, a.sha, a.label, a.artifacts_dir, a.prompt_paths)
+            res = write(root, a.sha, a.label, a.artifacts_dir, a.prompt_paths, a.automerge, a.codeowner)
     except (ValueError, LookupError) as e:
         print(f"dante_init: {e}", file=sys.stderr)
         return 2

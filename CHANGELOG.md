@@ -15,6 +15,10 @@ All notable changes to this project are documented here. The format follows
   stops it; a push to the PR disarms it (the new `synchronize` trigger). The optional `DANTE_MERGE_TOKEN`
   secret makes the merge start workflows. Optional: re-run `/dante:init` to get the auto-merge inputs, the
   `synchronize` trigger and the secret line.
+- `/dante:init --automerge`: turns `automerge: "on"` in the caller, writes CODEOWNERS when there is none, and,
+  after your yes, sets "Allow auto-merge" and a ruleset (a required check you pick, Code Owner review) with your
+  own `gh` login. `--merge-token-file <path>` or `--merge-token-env <NAME>` checks a token and sets
+  `DANTE_MERGE_TOKEN` without the token passing through Claude.
 - Self-improvement for dante-ai itself (design step 6): an advisory judge (`evals/judge.md`, `DANTE_EVAL_JUDGE=1`
   in `evals/run.sh`), the `weekly` workflow (every case with the judge, Mondays or by hand), and the repo-local
   `dante-audit` skill, which turns the first behavior failure into at most one improvement PR
