@@ -2,7 +2,7 @@
 dante_version: 0.3.0
 pipeline: release
 reason: the issue asks to cut a named release (0.4.0) of dante-ai
-stage: building
+stage: in-review
 roles_done: [devops, reviewer]
 skipped: [po, ba, uiux, sa, qa]
 pr: 43
