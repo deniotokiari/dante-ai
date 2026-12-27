@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [.claude-plugin/, skills/, agents/, commands/, templates/, evals/, scripts/, .github/, .claude/skills/dante-audit/]
-updated: 2026-12-26
+updated: 2026-12-27
 ---
 
 # dante-ai — Design
@@ -1068,7 +1068,10 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   prints `PASS`, `FAIL <case>: <check>`, `BUDGET <case>: step <n>` (`--max-turns` hit) or `ERROR <case>:
   step <n>: <message>` (the session itself failed, e.g. a usage limit); exit 0 all pass, 1 any FAIL or
   ERROR, 3 only BUDGET. Reports go to `evals/reports/` (gitignored). It uses model credits and is not in
-  `ci.yml`. Evals run with Stitch off.
+  `ci.yml`. Evals run with Stitch off. **Usage** (rev 19): every step runs on one model, `DANTE_EVAL_MODEL`
+  (default `sonnet`, as in CI), so a local run does not spend the usage limit on the user's default model; role
+  subagents run in the foreground (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, as in `dante-run.yml`), so each
+  step's JSON covers the whole session; each report row ends with the case's list-price cost and turns.
 - **Mechanical checks gate the result:** pipeline chosen, artifacts exist (incl. `review.md` with a
   verdict), fixture tests pass, branch and `status.md` correct. The judge `[post-v0: step 6]` (`evals/judge.md`, fresh
   `claude -p`, binary rubric) is advisory. "Budget exhausted" is its own outcome.
@@ -1086,7 +1089,10 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   `evals.yml` report is the evidence the human reads.
 - Includes one case for this repo's own doc rule (a change under an active doc's `owner_area` must update
   that doc), so the `docs` task (5.2 SA) is exercised.
-- **On PRs** touching `skills/ agents/ commands/ templates/ scripts/` or `dante-run.yml`: run all cases, post
+- **On PRs** touching `skills/ agents/ commands/ templates/` (not `skills/*/scripts/test_*.py`) or
+  `scripts/dante_init.py`, once per PR (opened, reopened, ready for review; never a draft) and again each time a
+  writer adds the `evals` label, which the run takes off (rev 19: unit-tested scripts and the Actions-only
+  `dante-run.yml` are not exercised by local-mode evals, and a re-run on every push spent a full suite each): run all cases, post
   an **advisory** report comment. `evals/` is taken from the base SHA (`git checkout $BASE_SHA -- evals/`).
   If the PR changes `evals/**` or `.github/**`, the report starts with "this PR changes its own evaluation".
   CODEOWNERS covers those paths. `concurrency` cancel-in-progress, `timeout-minutes`, per-case `--max-turns`.
@@ -1100,7 +1106,8 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   from text the audit writes. Built (rev 18) as `.github/workflows/weekly.yml`: `schedule` (Mondays 04:00 UTC)
   and `workflow_dispatch` (optional `cases`); job `evals` runs `evals/run.sh --keep` on the default branch with
   the judge on (`DANTE_EVAL_JUDGE=1`), uploads the reports and case repos, and writes the report to the job
-  summary; job `audit` (after it, only when the report has a `FAIL` row: `ERROR` and `BUDGET` are infra) downloads them and runs `claude-code-action` with
+  summary (rev 19: a scheduled run is skipped when no commit in 7 days touched `skills agents commands templates
+scripts/dante_init.py evals`); job `audit` (after it, only when the report has a `FAIL` row: `ERROR` and `BUDGET` are infra) downloads them and runs `claude-code-action` with
   "/dante-audit <report dir> <case repos dir> <run URL>", `audit_pr.py` allow-listed by path. The PR body
   gives the "before" as the weekly run's outcome for the case (its URL); the "after" is the `evals.yml`
   comment on the PR.

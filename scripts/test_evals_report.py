@@ -89,7 +89,15 @@ class Workflow(unittest.TestCase):
 
     def test_workflow_skips_forks_and_dependabot(self):
         self.assertRegex(self.TEXT, r"(?m)^\s+if: github\.event\.pull_request\.head\.repo\.full_name == github\.repository"
-                                    r" && github\.actor != 'dependabot\[bot\]'$")
+                                    r" && github\.actor != 'dependabot\[bot\]' && ")
+
+    def test_workflow_runs_once_per_pr_or_on_the_evals_label(self):
+        # Every case spends the token owner's usage limit: no re-run on each push (design 5.9, rev 19).
+        self.assertIn("types: [opened, reopened, ready_for_review, labeled]", self.TEXT)
+        self.assertNotIn("synchronize", self.TEXT)
+        self.assertIn("!github.event.pull_request.draft", self.TEXT)
+        self.assertIn("(github.event.action != 'labeled' || github.event.label.name == 'evals')", self.TEXT)
+        self.assertIn('issues/$PR_NUMBER/labels/evals', self.TEXT)
 
     def test_workflow_event_fields_only_via_env(self):
         # Event fields appear only in `if:`, `group:` or `NAME: ${{ … }}` env lines, never inside a script.
@@ -128,9 +136,11 @@ class Workflow(unittest.TestCase):
         self.assertIn("include-hidden-files: true", self.TEXT)
 
     def test_workflow_paths_and_concurrency(self):
-        for p in ("skills/**", "agents/**", "commands/**", "templates/**", "scripts/**",
-                  ".github/workflows/dante-run.yml", ".github/workflows/evals.yml"):
+        for p in ("skills/**", "!skills/*/scripts/test_*.py", "agents/**", "commands/**", "templates/**",
+                  "scripts/dante_init.py", ".github/workflows/evals.yml"):
             self.assertIn(f"- '{p}'", self.TEXT)
+        for p in ("scripts/**", ".github/workflows/dante-run.yml"):  # not exercised by local-mode evals
+            self.assertNotIn(f"- '{p}'", self.TEXT)
         self.assertIn("cancel-in-progress: true", self.TEXT)
         self.assertRegex(self.TEXT, r"timeout-minutes: [0-9]+")
 

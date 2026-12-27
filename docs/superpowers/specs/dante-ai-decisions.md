@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [docs/superpowers/specs/dante-ai-design.md]
-updated: 2026-12-25
+updated: 2026-12-27
 ---
 
 # dante-ai — Decision log
@@ -270,3 +270,13 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Infra vs behavior | the audit never opens a PR for `ERROR`, `BUDGET` or a step log showing an API error, usage limit or tool-call parse error | fixing any FAIL (an API flake would become a prompt change) | Claude |
 | Audit writes | one allow-listed script, `audit_pr.py`, enforcing the path limit, one open audit PR, and the branch name | letting the model run `git push` / `gh pr create` (auto mode refuses writes in Actions; the limits would be prose) | Claude |
 | Weekly shape | one workflow, two jobs (evals, then audit), on the default branch; the report also goes to the job summary | reusing `evals.yml` (it is PR-scoped and takes cases from the base SHA) | Claude |
+
+**Rev 19 decisions** (eval usage, 2026-12-27; the user asked to cut how much of the 5-hour usage limit the evals take, and Claude made these calls):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Eval model | one pinned model, `DANTE_EVAL_MODEL`, default `sonnet` (CI's) | the caller's default model (local runs used Opus and spent the limit several times faster than CI's runs) | Claude |
+| PR eval trigger | once per PR, plus on each `evals` label; only paths local-mode evals exercise | every push to any of `skills/ agents/ commands/ templates/ scripts/` (10 full suites in two days, two of them for a judge-only change) | Claude |
+| Weekly | skip a scheduled run with no change to evaluated paths in 7 days | always run | Claude |
+| Foreground roles in evals | `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, as in Actions; cost and turns in the report | background roles (each step's JSON held only the last result, so costs were undercounted) | Claude |
+| Case selection by changed path | not now: most prompt PRs touch the orchestrator, which every case runs | a `covers:` list per case | Claude |
