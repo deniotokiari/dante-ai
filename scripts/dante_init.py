@@ -7,11 +7,12 @@ merge must leave every byte it does not own untouched. Ops print JSON.
   python3 -I dante_init.py pin --version <x.y.z> [--sha <40 hex>]
   python3 -I dante_init.py checks --repo <owner/name> --branch <default branch>
   python3 -I dante_init.py write --sha <40 hex> --label <label> [--artifacts-dir D] [--prompt-paths P]
-                                [--automerge --codeowner <login>]
+                                [--automerge --codeowner <login>] [--stitch]
   python3 -I dante_init.py automerge-settings --repo <owner/name> --branch <b> [--check <name> …] [--apply]
   python3 -I dante_init.py merge-token --repo <owner/name> (--file <path> | --env <VAR>) [--delete-file]
+  python3 -I dante_init.py stitch-key --repo <owner/name> (--file <path> | --env <VAR>) [--delete-file]
 
-merge-token reads the token itself and never prints it: it goes to `gh secret set` on stdin.
+merge-token and stitch-key read the secret themselves and never print it: it goes to `gh secret set` on stdin.
 """
 import argparse
 import fnmatch
@@ -20,6 +21,8 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
@@ -190,8 +193,9 @@ def _block_values(text):
     return vals
 
 
-def merge_claude_md(text, block, artifacts_dir, prompt_paths):
-    """CLAUDE.md with the dante block; an existing block's values win, text outside the markers is kept."""
+def merge_claude_md(text, block, artifacts_dir, prompt_paths, stitch=False):
+    """CLAUDE.md with the dante block; an existing block's values win, text outside the markers is kept.
+    `stitch` writes `stitch: on` (design step 8), over an existing value."""
     old = _block_values(text) if text else None
     vals = {"artifacts_dir": artifacts_dir, "prompt_paths": prompt_paths or ""}
     if old is not None:
@@ -201,7 +205,9 @@ def merge_claude_md(text, block, artifacts_dir, prompt_paths):
     rendered = block.replace("{artifacts_dir}", vals["artifacts_dir"])
     line = ("prompt_paths: " + vals["prompt_paths"]).rstrip()
     rendered = re.sub(r"(?m)^prompt_paths: \{prompt_paths\}$", lambda m: line, rendered)
-    if old and "stitch" in old and re.match(r"^[A-Za-z0-9_-]*$", old["stitch"]):
+    if stitch:
+        rendered = rendered.replace(END, f"stitch: on\n{END}")
+    elif old and "stitch" in old and re.match(r"^[A-Za-z0-9_-]*$", old["stitch"]):
         rendered = rendered.replace(END, f"stitch: {old['stitch']}\n{END}")
     if old is not None:
         b, e = text.find(BEGIN), text.find(END) + len(END)
@@ -574,13 +580,56 @@ def merge_token(run_gh, repo, value):
     return {"set": True, "owner": login, "kind": "fine-grained" if token.startswith("github_pat_") else "classic"}
 
 
+STITCH_MCP = "https://stitch.googleapis.com/mcp"
+
+
+def _stitch_list_projects(key):
+    """(HTTP status, isError) of one read-only Stitch call: the handshake and tools/list accept any key."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": "list_projects", "arguments": {}}}).encode()
+    req = urllib.request.Request(STITCH_MCP, body, {"Content-Type": "application/json", "X-Goog-Api-Key": key,
+                                                    "Accept": "application/json, text/event-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            text = r.read().decode(errors="replace")
+            status = r.status
+    except urllib.error.HTTPError as e:
+        return e.code, True
+    if text.lstrip().startswith(("event", "data")):
+        text = "".join(l[5:] for l in text.splitlines() if l.startswith("data:"))
+    try:
+        return status, bool((json.loads(text).get("result") or {}).get("isError"))
+    except ValueError:
+        return status, True
+
+
+def stitch_key(run_gh, repo, value, check=None):
+    """Check a Stitch API key with one read-only call and store it as the STITCH_API_KEY repo secret (design step 8).
+    The value goes only to Stitch's own endpoint and `gh secret set` on stdin; no message or return value holds it."""
+    key = (value or "").strip()
+    if not key:
+        raise ValueError("the key is empty")
+    if not re.fullmatch(r"[A-Za-z0-9._-]{20,200}", key):
+        raise ValueError("this does not look like a Google API key")
+    try:
+        status, is_error = (check or _stitch_list_projects)(key)
+    except OSError as e:
+        raise LookupError(f"could not reach Stitch ({type(e).__name__}): try again later") from None
+    if status != 200 or is_error:
+        raise ValueError(f"Stitch rejected the key (HTTP {status}): check it in Stitch's settings")
+    rc, _, err = run_gh(["secret", "set", "STITCH_API_KEY", "--repo", repo], stdin=key)
+    if rc != 0:
+        raise LookupError(f"gh secret set failed: {(err or '').replace(key, '***').strip()[:200]}")
+    return {"set": True, "secret": "STITCH_API_KEY"}
+
+
 # --- write ----------------------------------------------------------------------------------------
 
 def _read(p):
     return p.read_text() if p.is_file() else None
 
 
-def write(root, sha, label, artifacts_dir, prompt_paths, automerge=False, codeowner=None):
+def write(root, sha, label, artifacts_dir, prompt_paths, automerge=False, codeowner=None, stitch=False):
     """Write the four install files into `root` (and, with `automerge`, CODEOWNERS when the repo has none);
     report which changed. Same inputs twice → nothing changes."""
     root = Path(root)
@@ -602,7 +651,7 @@ def write(root, sha, label, artifacts_dir, prompt_paths, automerge=False, codeow
         (SETUP, SETUP_TEMPLATE.read_text() if setup_created else None),
         (DEPENDABOT, dep),
         (CLAUDE_MD, merge_claude_md(_read(root / CLAUDE_MD), BLOCK_TEMPLATE.read_text(),
-                                    artifacts_dir or "docs/dante", prompt_paths or "")),
+                                    artifacts_dir or "docs/dante", prompt_paths or "", stitch)),
     ]
     changed = []
     for rel, text in texts:
@@ -633,6 +682,7 @@ def main(argv=None):
     ck.add_argument("--branch", required=True)
     w.add_argument("--automerge", action="store_true")
     w.add_argument("--codeowner")
+    w.add_argument("--stitch", action="store_true")
     am = sub.add_parser("automerge-settings")
     am.add_argument("--repo", required=True)
     am.add_argument("--branch", required=True)
@@ -644,6 +694,12 @@ def main(argv=None):
     src.add_argument("--file")
     src.add_argument("--env")
     mt.add_argument("--delete-file", action="store_true")
+    sk = sub.add_parser("stitch-key")
+    sk.add_argument("--repo", required=True)
+    ssrc = sk.add_mutually_exclusive_group(required=True)
+    ssrc.add_argument("--file")
+    ssrc.add_argument("--env")
+    sk.add_argument("--delete-file", action="store_true")
     a = ap.parse_args(argv)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print("dante_init: /dante:init runs locally only, never in GitHub Actions", file=sys.stderr)
@@ -660,7 +716,7 @@ def main(argv=None):
             res = run_checks(_gh_run, a.repo, a.branch, texts)
         elif a.op == "automerge-settings":
             res = automerge_settings(_gh_run, a.repo, a.branch, a.check, a.apply)
-        elif a.op == "merge-token":
+        elif a.op in ("merge-token", "stitch-key"):
             if a.file:
                 path = Path(a.file).expanduser()
                 if not path.is_file():
@@ -668,12 +724,12 @@ def main(argv=None):
                 value = path.read_text()
             else:
                 value = os.environ.get(a.env) or ""
-            res = merge_token(_gh_run, a.repo, value)
+            res = (merge_token if a.op == "merge-token" else stitch_key)(_gh_run, a.repo, value)
             if a.file and a.delete_file:
                 path.unlink()
                 res["deleted"] = str(path)
         else:
-            res = write(root, a.sha, a.label, a.artifacts_dir, a.prompt_paths, a.automerge, a.codeowner)
+            res = write(root, a.sha, a.label, a.artifacts_dir, a.prompt_paths, a.automerge, a.codeowner, a.stitch)
     except (ValueError, LookupError) as e:
         print(f"dante_init: {e}", file=sys.stderr)
         return 2

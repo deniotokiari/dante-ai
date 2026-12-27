@@ -739,3 +739,43 @@ class MergeToken(unittest.TestCase):
             self.assertNotIn(TOKEN, out.getvalue())
             self.assertEqual(json.loads(out.getvalue())["owner"], "alice")
         self.assertFalse(f.exists(), "--delete-file removes the file once the secret is set")
+
+
+STITCH = "AQ.fake-stitch-key_for_tests_0123456789"
+
+
+class StitchKey(unittest.TestCase):
+    def gh(self):
+        return GhCalls({("GET", f"secret set STITCH_API_KEY --repo {R}"): (200, {})})
+
+    def test_checks_then_sets_the_secret_on_stdin(self):
+        gh, seen = self.gh(), []
+        res = di.stitch_key(gh, R, STITCH + "\n", check=lambda k: seen.append(k) or (200, False))
+        self.assertEqual((res, seen), ({"set": True, "secret": "STITCH_API_KEY"}, [STITCH]))
+        self.assertEqual(gh.calls[-1][:3], ("GET", f"secret set STITCH_API_KEY --repo {R}", STITCH))
+
+    def test_refusals_never_store_or_echo_the_key(self):
+        for value, check, word in (("  ", None, "empty"), ("short", None, "look like"),
+                                   (STITCH, lambda k: (401, True), "rejected"),
+                                   (STITCH, lambda k: (200, True), "rejected")):
+            gh = self.gh()
+            with self.assertRaises(ValueError) as cm:
+                di.stitch_key(gh, R, value, check=check or (lambda k: (200, False)))
+            self.assertIn(word, str(cm.exception))
+            self.assertNotIn(STITCH, str(cm.exception))
+            self.assertEqual(gh.calls, [])
+
+    def test_unreachable_is_lookup_error(self):
+        def down(k):
+            raise OSError("no network " + k)
+        with self.assertRaises(LookupError) as cm:
+            di.stitch_key(self.gh(), R, STITCH, check=down)
+        self.assertNotIn(STITCH, str(cm.exception))
+
+    def test_block_stitch_on_written_and_kept(self):
+        out = di.merge_claude_md("# P\n", BLOCK, "docs/dante", "", stitch=True)
+        self.assertIn("\nstitch: on\n<!-- dante:end -->", out)
+        self.assertEqual(di.merge_claude_md(out, BLOCK, "docs/dante", ""), out)
+        off = out.replace("stitch: on", "stitch: off")
+        self.assertIn("\nstitch: on\n", di.merge_claude_md(off, BLOCK, "docs/dante", "", stitch=True))
+        self.assertNotIn("stitch:", di.merge_claude_md("# P\n", BLOCK, "docs/dante", ""))
