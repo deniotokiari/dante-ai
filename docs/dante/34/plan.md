@@ -48,7 +48,7 @@ a shell job tags v0.3.0 at the merge commit and creates the GitHub Release (Acti
 
 ## Author write access
 
-yes (deniotokiari, issue author; no events from writers yet, to be confirmed by the events file at approval)
+yes (deniotokiari, admin)
 
 ## Links
 
