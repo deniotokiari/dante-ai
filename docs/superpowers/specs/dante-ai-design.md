@@ -312,7 +312,7 @@ APIs, libraries or internal code (decision recorded in `skipped[]`).
 | Skill | Purpose |
 |---|---|
 | `uiux-design` | Writes `design.md` with a fixed skeleton: screens (ID, the `AC-n` served, text wireframe, state table, components reused with paths or new with a reason), copy, accessibility notes, open questions. Uses intake screenshots from `attachments/`. A static HTML mock (one self-contained file, no scripts) only when the intake asks. Missing behaviors go to BA as questions; never edits `requirements.md`. |
-| `uiux-design` (visual pass, optional, post-v0) | GUI screens only. Runs only when the CLAUDE.md dante block has `stitch: on` **and** `mcp__stitch__*` tools are available; otherwise skipped (`skipped[]: stitch — <reason>`), never asks, never blocks. After `design.md`: one Stitch project per `<id>` (reused), project tokens in each prompt (or a Stitch design system when available), one generation per screen ID (default state); PNG saved as `design/<screen-id>.png`. UI/UX views each PNG and lists deviations from `design.md` (one retry for a material one, then noted). Writes `design/stitch.md`: project link, screen ID → Stitch screen ID, deviations. Intake attachments are not sent. |
+| `uiux-design` (visual pass, optional, post-v0) | GUI screens only. Runs only when the CLAUDE.md dante block has `stitch: on` **and** `mcp__stitch__*` tools are available; otherwise skipped (`skipped[]: stitch — <reason>`), never asks, never blocks. After `design.md`: one Stitch project per `<id>` (reused), project tokens in each prompt (or a Stitch design system when available), one generation per screen ID (default state); PNG saved as `design/<screen-id>.png` by `skills/uiux-design/scripts/stitch_fetch.py` (the file's `downloadUrl` with `STITCH_API_KEY`; the MCP `download_file` returns the image as ~100 KB of base64 text, past the MCP output cap, `SP-32`). UI/UX views each PNG and lists deviations from `design.md` (one retry for a material one, then noted). Writes `design/stitch.md`: project link, screen ID → Stitch screen ID, deviations. Intake attachments are not sent. |
 
 Visual pass rules: `design.md` wins over any image; images are never the only place a requirement lives.
 ≤10 screens, PNG ≤1 MB (larger → link only). Stitch HTML is not committed and is not a starting point for
@@ -331,7 +331,7 @@ Best practices:
 - **Responsive** only when `project.md` says multi-device.
 
 Writes: `design.md` (+ optional `mock.html`, optional `design/*.png` + `design/stitch.md`) · Tools: read repo,
-write `docs/dante/**` only; when the visual pass runs, `mcp__stitch__*` and downloads into `docs/dante/<id>/design/`.
+write `docs/dante/**` only; when the visual pass runs, `mcp__stitch__*` and `stitch_fetch.py` (UI/UX's only Bash use) into `docs/dante/<id>/design/`.
 
 #### SA — Solution Architect
 
@@ -1060,8 +1060,8 @@ reviewed like any other: by hand, or `/dante:init --automerge`, rev 21). With `-
   the person makes it in the browser.
 
 **Stitch visuals (optional, not part of setup)** `[post-v0: step 8]`: set `stitch: on` in the CLAUDE.md dante block;
-locally `claude mcp add --scope user --transport http stitch https://stitch.googleapis.com/mcp --header
-"X-Goog-Api-Key: <key>"`; in Actions add repo secret `STITCH_API_KEY` (a team Google account's key) and the
+locally export `STITCH_API_KEY` (the PNG download reads it) and `claude mcp add --scope user --transport http stitch
+https://stitch.googleapis.com/mcp --header 'X-Goog-Api-Key: ${STITCH_API_KEY}'`; in Actions add repo secret `STITCH_API_KEY` (a team Google account's key) and the
 caller's optional secret line. Intake text, `design.md` and tokens go to Google (Labs terms; human review
 possible): don't enable for confidential projects. `/dante:init` doesn't prompt for it.
 
@@ -1594,7 +1594,7 @@ scratch run.
 | SP-29 | Rulesets with 0 approvals + required Code Owner review behave as 5.12 Backstops say | 5.12 Backstops | not decided: choose at the spike | 7 | partly (2026-12-27, sandbox #63, #64): with 0 approvals and Code Owner review required, a PR on an owned path merged when its author was the only code owner. A PR by another identity (dante's) on an owned path: the step 7 sandbox check |
 | SP-30 | `--auto` and `--match-head-commit` under a merge queue | 5.12 rule 5 | not decided: choose at the spike | 7 | not testable (2026-12-27): a user-owned repo can't create a `merge_queue` rule (422); rev 20: the gate refuses when the base has one |
 | SP-31 | A ruleset bypass limited to one merge identity the model never holds | 5.12 Backstops (later) | the gap stays, as stated | later | |
-| SP-32 | Stitch: tool names, generation auth with an API key (reported flaky in 2026), PNG download, conditional `--mcp-config` in the action, image links in issue comments | 5.2 UI/UX visual pass | the pass stays off | 8 | |
+| SP-32 | Stitch: tool names, generation auth with an API key (reported flaky in 2026), PNG download, conditional `--mcp-config` in the action, image links in issue comments | 5.2 UI/UX visual pass | the pass stays off | 8 | yes, partly (2026-12-27, a scratch project): 18 tools (`create_project`, `generate_screen_from_text`, `edit_screens`, `get_screen`, `download_file`, design-system tools, …); the API key works for reads and generation (one mobile screen in 86 s, with a generated design system); `download_file` returns `{image: <base64>}` as text (88 KB for one screen), so the PNG comes from the file's `downloadUrl` with the key header (`{dataString: <base64>}`) in a script. The conditional `--mcp-config` and image links in comments: the step 8 sandbox check |
 | SP-33 | Own app: manifest flow with a localhost redirect, OIDC token minting for org apps | 5.8 Own GitHub App | the Claude GitHub App stays | 9 | |
 | SP-34 | A skill can find its own files, and `${CLAUDE_PLUGIN_ROOT}` / `$ARGUMENTS` expand in command and skill bodies | 5.2 gh-collab (`redact.py` path), commands | pass the paths in prompts | 1 | yes (2026-12-20): skills get a "Base directory" header; `${CLAUDE_PLUGIN_ROOT}` expands in commands and skills; `$ARGUMENTS` is substituted as raw text (quotes kept), so commands must not paste it into shell |
 | SP-35 | An image pasted in a local chat can be written to a file in `attachments/` | 5.7 local intake screenshots | ask for file paths and copy those files | 1 | pending (needs an interactive paste); fallback in use |

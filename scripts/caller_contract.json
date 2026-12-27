@@ -40,6 +40,9 @@
     },
     "DANTE_MERGE_TOKEN": {
       "required": false
+    },
+    "STITCH_API_KEY": {
+      "required": false
     }
   }
 }

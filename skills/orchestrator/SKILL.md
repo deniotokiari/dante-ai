@@ -300,6 +300,11 @@ chore facts JSON (Step 2) and the pipeline name, so it writes the stack ADR for 
 tasks first (`sa-tasks`).
 - **UI/UX runs** only when the change adds or alters what a human directly sees or uses: GUI screens, CLI or
   TUI commands and their output, bot or chat messages. Otherwise add `uiux: <reason>` to `skipped`.
+- **Stitch** `[step 8]`: give UI/UX `stitch: on` only when the CLAUDE.md dante block on the default branch has
+  `stitch: on`; else `stitch: off`. When it was `on` and UI/UX's summary says `stitch skipped: <reason>`, add
+  `stitch: <reason>` to `skipped` and to `plan.md` Assumptions ("design is text-only: <reason>"). When it wrote
+  `design/*.png`, `plan.md` `## Links` lists each PNG, and in Actions mode the plan comment shows each one as
+  `![<screen-id>]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/dante/<n>/<dir>design/<screen-id>.png?raw=true)`.
 - Dispatch each role in order as the `dante:<role>` subagent (Agent tool). Give it the run id, `<dir>`, the
   default branch, its mode (PO: `first-pass` | `update` | `answer`), the redacted intake text (PO first-pass),
   the artifact paths written so far, and every `plan feedback:` line of the Deviations log (oldest first) if

@@ -5,8 +5,8 @@ description: dante UI/UX design (design.md). Use only inside a dante run, when t
 
 # uiux-design
 
-Write `<dir>design.md` from `templates/design.md` (this skill's directory). Text only in this build; the Stitch
-visual pass is not built (design step 8): never mention or attempt it.
+Write `<dir>design.md` from `templates/design.md` (this skill's directory). Then, only when the prompt says
+`stitch: on`, the optional **visual pass** (below).
 
 ## Steps
 
@@ -32,3 +32,31 @@ visual pass is not built (design step 8): never mention or attempt it.
 Design-system first · all states designed · usability heuristics (status visible, consistency, error
 prevention, recognition over recall, errors say what happened and what to do next) · accessibility (WCAG 2.2
 AA basics for GUI) · final copy · responsive only if `project.md` says multi-device.
+
+## Visual pass (optional; design 5.2, step 8)
+
+Runs only when the prompt says `stitch: on`, the design has GUI screens (not CLI output or bot messages), and
+the `mcp__stitch__*` tools are available. Otherwise do nothing and say in `summary`: `stitch skipped: <reason>`
+(`off`, `no GUI screens`, `no Stitch tools`). It never asks and never blocks: any Stitch error, timeout, quota or
+auth failure stops the pass, keeps `design.md` as it is, and the summary says `stitch skipped: <error, short>`.
+
+`design.md` wins over any image; an image is never the only place a requirement lives. What goes to Stitch
+(Google): `design.md` content and tokens, never intake attachments or secrets.
+
+1. **Project:** read `<dir>design/stitch.md` if it exists and reuse its project; else `create_project` with
+   title `dante <id>`.
+2. **One screen per GUI screen ID**, at most 10, default state: `generate_screen_from_text` with `projectId`, the
+   device type `project.md` implies (else `MOBILE` for an app, `DESKTOP` for a web page), and a prompt built
+   from that screen's wireframe, components, final copy and the project's colors/type tokens ("use no colors
+   other than: …" when `project.md` lists them). Reuse the design system the first screen created
+   (`designSystem`) for the rest. It can take minutes: never retry a call; on a timeout, `get_screen` every 30 s
+   up to 10 times.
+3. **PNG:** for each screen, `python3 -I <this skill's directory>/scripts/stitch_fetch.py --file
+   <screenshot.name> --out <dir>design/<screen-id>.png` (never `download_file`: it returns the image as text).
+   Exit 3 → no PNG; link the Stitch screen only.
+4. **Check:** view each PNG (Read) against its `design.md` screen. A material deviation (missing element,
+   wrong copy, an extra action) → one `edit_screens` with the correction and fetch again; still off → note it.
+5. Write `<dir>design/stitch.md`: the project (`projects/<n>`), a table `screen ID | Stitch screen | PNG |
+   deviations`, and the line "Stitch HTML is not committed and is not a starting point for code."
+   Add `design/stitch.md` and each PNG to `artifacts`.
+

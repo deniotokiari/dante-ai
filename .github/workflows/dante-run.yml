@@ -44,6 +44,9 @@ on:
       DANTE_MERGE_TOKEN:
         description: Optional fine-grained PAT of a human writer; the gate arms with it so the merge starts workflows.
         required: false
+      STITCH_API_KEY:
+        description: Optional Stitch (Google) API key for the UI/UX visual pass (design step 8), with stitch on in CLAUDE.md.
+        required: false
 
 env:
   CALLER_VERSION: 1 # bump only when the caller itself must change (triggers, permissions, inputs, secrets)
@@ -182,6 +185,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$RUNNER_TEMP/dante-plugin/scripts/dante_events.py" --repo "$GITHUB_REPOSITORY" --issue "$DANTE_ID" --out "$RUNNER_TEMP/dante-events.json"
 
+      # Optional Stitch (design 5.6, SP-32): the MCP server exists only when the caller passes the secret.
+      - name: Stitch
+        id: stitch
+        env:
+          STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
+        run: |
+          if [ -z "$STITCH_API_KEY" ]; then echo "args=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          f="$RUNNER_TEMP/dante-stitch-mcp.json"
+          umask 077
+          jq -n --arg k "$STITCH_API_KEY" '{mcpServers: {stitch: {type: "http",
+            url: "https://stitch.googleapis.com/mcp", headers: {"X-Goog-Api-Key": $k}}}}' > "$f"
+          echo "args=--mcp-config $f" >> "$GITHUB_OUTPUT"
+
       - name: dante
         id: claude
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
@@ -189,11 +205,13 @@ jobs:
           # Role subagents must run in the foreground: a background dispatch outlives the session's last turn
           # and its result is lost (live check b1, sandbox run 51187286706).
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          # For uiux-design's stitch_fetch.py (empty without the secret: the visual pass then skips).
+          STITCH_API_KEY: ${{ secrets.STITCH_API_KEY }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           prompt: "/dante:run #${{ needs.resolve.outputs.id }}"
-          claude_args: --plugin-dir ${{ runner.temp }}/dante-plugin --max-turns ${{ inputs.max_turns }}
+          claude_args: --plugin-dir ${{ runner.temp }}/dante-plugin --max-turns ${{ inputs.max_turns }} ${{ steps.stitch.outputs.args }}
           # dante's PRs are authored by the Claude App, whose write access the action can't confirm, so its default
           # denies python3, node, make, … on every PR event (live check c2). `resolve` already requires a same-repo
           # `dante/*` head and a writer sender; forks stay refused (allow_fork_prs is off by default).
@@ -205,7 +223,9 @@ jobs:
             {"attribution": {"commit": "", "pr": ""}, "includeCoAuthoredBy": false,
             "permissions": {"allow": [
             "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/gh-collab/scripts/gh_ops.py:*)",
-            "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/gh-collab/scripts/redact.py:*)"]}}
+            "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/gh-collab/scripts/redact.py:*)",
+            "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/uiux-design/scripts/stitch_fetch.py:*)",
+            "mcp__stitch"]}}
 
       # The action revokes its own token when its step ends (spike SP-4), so this step posts with
       # GITHUB_TOKEN, as github-actions[bot].
