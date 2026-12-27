@@ -5,7 +5,7 @@ reason: the issue asks to cut a named release (0.4.0) of dante-ai
 stage: building
 roles_done: [devops]
 skipped: [po, ba, uiux, sa, qa]
-pr:
+pr: 43
 qa_round: 0
 review_round: 0
 last_handled_at: 2026-12-27T14:11:57Z 8122300988
