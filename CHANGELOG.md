@@ -31,6 +31,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Auto-merge: when the required checks had already passed before the gate ran, GitHub refused `--auto`
+  ("clean status") and the gate failed; it now merges at once, bound to the same head.
 - A role reply without its `dante-result` block no longer stops the run at once: the orchestrator asks the role
   once to report on the work it left (a long DEV task could stop with its work committed and passing).
 
