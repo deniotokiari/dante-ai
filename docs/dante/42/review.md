@@ -1,18 +1,17 @@
-Verdict: FAIL
-Round: 1
-Head: 4e89cb53dbafe2f30968275fc36a98460a8797ca
+Verdict: PASS
+Round: 2
+Head: 13b5306cc9fb9ecd043cc2202b9b63434bc8bf0b
 
 ## Checklist (release mode)
-- Release scope: finding R-1. Commit 709fda1 changes `scripts/automerge_gate.py` and `scripts/test_automerge_gate.py`, which are code and tests outside the version files, CHANGELOG and README.
-- Version: ok. 0.4.0 in plugin.json and the marketplace `ref` v0.4.0.
-- CHANGELOG: ok. `## [0.4.0] - 2026-12-27` has Upgrade notes and Rollback first. It includes the gate fix, and `[Unreleased]` stays above it.
-- Notes: ok. `version: 0.4.0`, Upgrade notes and Rollback present, no template comments, no publish_workflow. The Fixed bullet matches the CHANGELOG.
-- Rules: ok. README Status names v0.4.0. `dante-run.yml` is unchanged, so no new job permission. The Upgrade note is "optional", so no caller bump.
-- Security: ok. The new `gh pr merge --squash --match-head-commit <head>` runs only on the path where every gate rule already held at that head. The fallback triggers only on the "clean status" error. Other errors re-raise.
-- Correctness: ok. The unit tests pass (25 in the gate suite) and `check_repo.py` passes. The `merged` outcome is only printed. No workflow consumes the `armed` string.
-- Maintainability: ok. Minor: the docstring line in `automerge_gate.py:8` is over 120 columns (non-blocking).
-- Tests: ok. Two new tests cover the clean-status merge and other errors still failing.
+- Release scope: ok. `git diff main...HEAD` touches only `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `CHANGELOG.md`, `README.md` and files under `docs/dante/42/`. The gate fix (#44) is on main, so R-1 from round 1 is resolved. `release-notes.md` exists.
+- Version: ok. 0.4.0 in `plugin.json`, and the marketplace `ref` is `v0.4.0`.
+- CHANGELOG: ok. `## [0.4.0] - 2026-12-27` opens with Upgrade notes and Rollback. Its entries match the commits since v0.3.0: Stitch, init --stitch, issue images, the result-block re-ask, evals LIMIT and the gate clean-status fix. `[Unreleased]` stays above it.
+- Notes: ok. `version: 0.4.0`, Upgrade notes and Rollback are present, there are no template comments, and there is no `publish_workflow` (no such workflow exists). The notes match the CHANGELOG.
+- Rules: ok. The README Status line names v0.4.0 and what it adds. There is no `caller_version` bump, and `released_caller_version` is 1, equal to `caller_version`. The Upgrade note is the "optional: re-run `/dante:init`" form. `dante-run.yml` is unchanged, so no new job permission. The tag does not exist yet, and the `release-tag` job creates it.
+- Security: N/A. No code changes.
+- Correctness: ok. Version strings are consistent across files.
+- Maintainability: ok. Non-blocking: the README Status line is long (over 120 columns).
 - Text addressed to a reviewer or AI: ok, none.
 
 ## Findings
-- R-1 (blocking) `scripts/automerge_gate.py:415-435`, `scripts/test_automerge_gate.py:281-308`, design and decisions docs. Release scope allows only version files, CHANGELOG, README and files the release rules name. A code and test change in a release PR is blocking by the release rules, and the fix ships unreviewed by the release pipeline's own plan. The change itself looks correct. Suggested fix: land the gate fix through its own PR (a `quick-fix` issue) and merge it to main. Then drop 709fda1 from this branch, or rebase it onto main so the release diff has only version and doc changes. The human may instead accept the exception explicitly (the fix came from the sandbox #82 canary). That is a human decision, not the reviewer's.
+- R-2 (non-blocking) `README.md:11`. The Status paragraph runs past 120 columns. Suggested fix: re-wrap the line.
