@@ -1260,7 +1260,9 @@ the `automerge*` inputs and `dante:no-automerge` are step 7.
     malformed, `high`) counts as high.
 - **The gate decides, not a model.** `scripts/automerge_gate.py` runs from the pinned plugin checkout, reads
   GitHub state through `gh api` (never from the event payload, PR text or model output alone) and arms
-  `gh pr merge --auto --squash --match-head-commit <head>` only if **all** hold:
+  `gh pr merge --auto --squash --match-head-commit <head>` only if **all** hold (when the required checks have already
+  passed, GitHub refuses `--auto` with "clean status": the gate then merges at once with `--squash --match-head-commit
+  <head>`, rev 22, sandbox #82):
   1. **Eligible PR:** opt-in on; same-repo head `dante/<id>` authored by dante's own token identity; not
      draft; `status.md` pipeline in `automerge_pipelines` and not `release`; the diff touches no other issue's
      `docs/dante/<n>/` (so a first child PR that lands its parent's docs waits for a human); the repo is not

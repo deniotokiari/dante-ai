@@ -5,7 +5,7 @@
   automerge_gate.py disarm --repo O/R --issue N [--why <one line for the PR comment>]
 
 `arm` checks the six rules of 5.12 in order and either arms `gh pr merge --auto --squash --match-head-commit
-<head>` on the open `dante/<N>` PR or refuses; either way it prints `armed` or `refused: <first failed rule>`
+<head>` on the open `dante/<N>` PR or refuses; either way it prints `armed` (or `merged` when the checks already passed: GitHub refuses `--auto` on a mergeable PR) or `refused: <first failed rule>`
 and keeps one PR comment (marker `<!-- dante:automerge:N -->`). `disarm` turns auto-merge off on that PR.
 It never runs target code and trusts no file from the run job: the PR, its artifacts and its diff come from
 the API at the PR head.
@@ -415,14 +415,24 @@ def arm(run_gh, repo, issue, pipelines=DEFAULT_PIPELINES, deny="", terms="", tok
     verdict = evaluate(run_gh, repo, issue, pipelines, deny, terms, is_writer)
     if verdict[0] == "arm":
         _, pr, head = verdict
-        run_gh(["pr", "merge", str(pr), "--repo", repo, "--auto", "--squash", "--match-head-commit", head])
-        text = f"auto-merge: armed at `{head[:7]}`; it squash-merges when the required checks pass."
+        try:
+            run_gh(["pr", "merge", str(pr), "--repo", repo, "--auto", "--squash", "--match-head-commit", head])
+            text = f"auto-merge: armed at `{head[:7]}`; it squash-merges when the required checks pass."
+            outcome = "armed"
+        except RuntimeError as e:
+            # GitHub refuses --auto on a PR that can merge now ("clean status": the required checks already
+            # passed, sandbox #82). Every rule held at this head, so merge it now, bound to the same head.
+            if "clean status" not in str(e):
+                raise
+            run_gh(["pr", "merge", str(pr), "--repo", repo, "--squash", "--match-head-commit", head])
+            text = f"auto-merge: merged at `{head[:7]}`; the required checks had already passed."
+            outcome = "merged"
         if token_kind != "pat":
             text += (" It merges with `GITHUB_TOKEN`, so no workflows run after the merge: no CI or deploy on the"
                      " default branch, and dante's `merged` job does not post \"done\" or close the issue. A"
                      " `DANTE_MERGE_TOKEN` secret changes that (design 5.6).")
         _comment(run_gh, repo, pr, issue, text)
-        return "armed"
+        return outcome
     reason = verdict[1]
     if reason.startswith("not eligible (draft"):
         return f"refused: {reason}"  # still building: no comment until the PR is ready
