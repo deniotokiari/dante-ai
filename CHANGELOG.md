@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+### Upgrade notes
+
+- Optional: re-run `/dante:init` to get the optional `STITCH_API_KEY` secret line in
+  `.github/workflows/dante.yml`. No `caller_version` bump: without it everything works as before and Stitch
+  stays off.
+
+### Rollback
+
+- Revert the Dependabot PR that bumped the pin, or re-run `/dante:init --sha <previous commit>`.
+
 ### Added
 
 - Stitch visual pass for UI/UX (design step 8), off by default: with `stitch: on` in the CLAUDE.md dante block
@@ -19,6 +31,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Auto-merge: when the required checks had already passed before the gate ran, GitHub refused `--auto`
+  ("clean status") and the gate failed; it now merges at once, bound to the same head.
 - A role reply without its `dante-result` block no longer stops the run at once: the orchestrator asks the role
   once to report on the work it left (a long DEV task could stop with its work committed and passing).
 
