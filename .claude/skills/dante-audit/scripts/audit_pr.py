@@ -90,9 +90,9 @@ def open_pr(run_git, run_gh, repo, case, title, why, report, run_url, base="main
     run_git(["commit", "-q", "-m", f"fix: {title}\n\nFound by the weekly eval run (case {case}): {why}"])
     run_git(["push", "-u", "origin", f"refs/heads/{branch}:refs/heads/{branch}"])
     body = "\n".join([
-        f"Weekly eval run: {run_url}", "",
+        f"Eval run: {run_url}", "",
         f"**Case:** `{case}`", "", f"**Hypothesis:** {why}", "",
-        "**Before** (the weekly report's row):", "", "| case | outcome | detail |", "|---|---|---|", before, "",
+        "**Before** (the eval report's row):", "", "| case | outcome | detail |", "|---|---|---|", before, "",
         "**After:** the `evals.yml` comment on this PR.", "",
         "**Changed:** " + ", ".join(f"`{p}`" for p in paths), "",
         "Opened by `dante-audit`. A human reviews and merges; nothing self-merges.",
