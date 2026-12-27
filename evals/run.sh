@@ -95,7 +95,7 @@ run_case() {
     n=$((n+1))
     step="${step//\{id\}/$id}"
     before="$(git -C "$repo" for-each-ref --format='%(refname:short)' 'refs/heads/dante/')"
-    (cd "$repo" && claude -p --plugin-dir "$ROOT" --model "$MODEL" --permission-mode bypassPermissions \
+    (cd "$repo" && claude -p --plugin-dir "$ROOT" --model "$MODEL" --permission-mode bypassPermissions --strict-mcp-config \
        --max-turns "$max_turns" --output-format json "$step" </dev/null) > "$out/step-$n.json" 2> "$out/step-$n.err" || true
     if grep -q '"subtype":"error_max_turns"' "$out/step-$n.json"; then
       echo "BUDGET $name: step $n"; echo "| $name | BUDGET | step $n hit --max-turns $max_turns |" >> "$REPORT"

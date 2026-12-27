@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Stitch visual pass for UI/UX (design step 8), off by default: with `stitch: on` in the CLAUDE.md dante block
+  and a Stitch API key (repo secret `STITCH_API_KEY`, or the local `stitch` MCP server and `STITCH_API_KEY`),
+  UI/UX renders each GUI screen of `design.md` and saves `design/<screen-id>.png` and `design/stitch.md`; the
+  plan links them. Without the key, or on any Stitch error, the design stays text-only with a `skipped` entry.
+  Optional: re-run `/dante:init` to get the `STITCH_API_KEY` line in `.github/workflows/dante.yml`.
+- In Actions, the issue body's images are saved to the run's `attachments/` (SP-7).
+
+### Changed
+
+- Evals: a usage limit is `LIMIT` (exit 4; later cases `SKIPPED`) and the workflows warn instead of failing.
+
 ## [0.3.0] - 2026-12-27
 
 ### Upgrade notes
