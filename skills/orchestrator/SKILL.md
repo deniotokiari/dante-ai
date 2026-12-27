@@ -553,7 +553,11 @@ No plan gate, no QA, no review, no PR (design 5.3, gap A10). `stage` is `buildin
 ### Role results
 
 Read the **last** fenced block with info string `dante-result` in the subagent's final message. No such
-block → treat it as `failed` ("no result block").
+block → dispatch the same role **once** more with only: the run id, `<dir>`, the step it was given, and "Your
+last reply had no `dante-result` block. Do not redo the work: check what it left (ticked tasks, commits,
+`git status`, the test command, the artifacts it names) and reply with only that block." Use that block as the
+step's result, and add the Deviations line "result block re-asked: <role> at <step>". Still no block → treat it as
+`failed` ("no result block").
 - `done` → next step.
 - `needs-input` → add its questions as `Q-n` rows (`from: <role>`, `to: human`, status `open`), `stage: needs-input`, post
   the batch ("answer with `/dante:run <id> \"<answers>\"`"), commit, end the run. The answer later resumes that role.

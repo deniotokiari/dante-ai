@@ -1335,8 +1335,10 @@ the PR except where noted; roles read only their own `<id>` (and the parent's, 5
 
 **Role return block** (5.2): `result: done | needs-input | escalate | failed`, `artifacts: [...]`,
 `questions: [...]`, `replies: [...]` (DEV only), `summary:` (≤5 lines), in a fenced block with info string
-`dante-result` at the end of the subagent's final message. The orchestrator reads the last such block; none
-found counts as `failed`.
+`dante-result` at the end of the subagent's final message. The orchestrator reads the last such block; when
+there is none it re-dispatches the role once to report on the work it left, without redoing it, and only a
+second reply without one counts as `failed` (a long DEV task's final message can drop the block while the work
+is committed and passing).
 
 **Commits:** every commit dante makes ends with the git trailer `Dante-Run: <id>`, in one final block with
 any other trailers (e.g. `Co-Authored-By`). A commit on `dante/<id>` whose message has no line exactly
