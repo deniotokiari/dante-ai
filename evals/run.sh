@@ -5,6 +5,8 @@
 # Usage: bash evals/run.sh [--keep] [<case> ...]      (default: every case in evals/cases/)
 #   --keep                 keep each case's temp repo (its path is printed)
 #   DANTE_EVAL_CASES_DIR   read cases from this directory instead of evals/cases/
+#   DANTE_EVAL_MODEL       the model every step and the judge run on (default: sonnet, as in CI; a local default such
+#                          as Opus would spend the usage limit several times faster and test a different model)
 #   DANTE_EVAL_JUDGE=1     also run the advisory judge (evals/judge.md) on each case with a run id; its results go to
 #                          the report's "Judge (advisory)" section and never change an outcome or the exit code
 #
@@ -15,6 +17,10 @@
 set -euo pipefail
 # Evals test local mode: the orchestrator and gh_ops switch to Actions mode on GITHUB_ACTIONS=true (a CI runner).
 unset GITHUB_ACTIONS
+# Role subagents run in the foreground, as in dante-run.yml: then each step's JSON is the whole session (its cost
+# and turns include the roles), not only the last result after a background notification.
+export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1
+MODEL="${DANTE_EVAL_MODEL:-sonnet}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CASES_DIR="${DANTE_EVAL_CASES_DIR:-$ROOT/evals/cases}"
@@ -25,7 +31,7 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 REPORT_DIR="$ROOT/evals/reports/$STAMP"
 mkdir -p "$REPORT_DIR"
 REPORT="$REPORT_DIR/report.md"
-printf '# dante eval report %s\n\n| case | outcome | detail |\n|---|---|---|\n' "$STAMP" > "$REPORT"
+printf '# dante eval report %s (model %s)\n\n| case | outcome | detail |\n|---|---|---|\n' "$STAMP" "$MODEL" > "$REPORT"
 
 # --- case parsing -------------------------------------------------------------------------------
 frontmatter() {  # frontmatter <file> <key>
@@ -87,7 +93,7 @@ run_case() {
     n=$((n+1))
     step="${step//\{id\}/$id}"
     before="$(git -C "$repo" for-each-ref --format='%(refname:short)' 'refs/heads/dante/')"
-    (cd "$repo" && claude -p --plugin-dir "$ROOT" --permission-mode bypassPermissions \
+    (cd "$repo" && claude -p --plugin-dir "$ROOT" --model "$MODEL" --permission-mode bypassPermissions \
        --max-turns "$max_turns" --output-format json "$step" </dev/null) > "$out/step-$n.json" 2> "$out/step-$n.err" || true
     if grep -q '"subtype":"error_max_turns"' "$out/step-$n.json"; then
       echo "BUDGET $name: step $n"; echo "| $name | BUDGET | step $n hit --max-turns $max_turns |" >> "$REPORT"
@@ -128,13 +134,30 @@ except Exception: print("no JSON output")' "$out/step-$n.json" | head -1)"
 
   if [ "${DANTE_EVAL_JUDGE:-0}" = 1 ]; then judge_case "$file" "$name" "$repo" "$id" "$out"; fi
 
+  local spent; spent="$(case_cost "$out")"
   if [ ${#failed[@]} -eq 0 ]; then
-    echo "PASS $name"; echo "| $name | PASS | id \`$id\` |" >> "$REPORT"
+    echo "PASS $name ($spent)"; echo "| $name | PASS | id \`$id\` · $spent |" >> "$REPORT"
   else
     for c in "${failed[@]}"; do echo "FAIL $name: $c"; done
-    echo "| $name | FAIL | $(IFS=';'; echo "${failed[*]}") |" >> "$REPORT"; FAILS=$((FAILS+1))
+    echo "| $name | FAIL | $(IFS=';'; echo "${failed[*]}") · $spent |" >> "$REPORT"; FAILS=$((FAILS+1))
   fi
   if [ $KEEP = 1 ]; then echo "  kept: $repo"; else rm -rf "$repo"; fi
+}
+
+# --- what a case spent: list-price cost and turns of its steps (the usage limit scales with them) -----------
+case_cost() {  # case_cost <out dir>
+  python3 -I - "$1" <<'PY'
+import glob, json, sys
+cost = turns = 0
+for f in glob.glob(sys.argv[1] + "/step-*.json"):
+    try:
+        j = json.load(open(f))
+    except ValueError:
+        continue
+    cost += j.get("total_cost_usd") or 0
+    turns += j.get("num_turns") or 0
+print(f"${cost:.2f}, {turns} turns")
+PY
 }
 
 # --- the advisory judge (design 5.9) -------------------------------------------------------------
@@ -143,7 +166,7 @@ judge_case() {  # judge_case <case file> <name> <repo> <id> <out>
   python3 -I "$ROOT/scripts/evals_judge.py" prompt --case "$file" --repo "$repo" --dir "docs/dante/$id" \
     --steps-dir "$out" > "$out/judge-prompt.md" 2> "$out/judge.err" || true
   empty="$(mktemp -d "${TMPDIR:-/tmp}/dante-judge.XXXX")"
-  (cd "$empty" && claude -p --tools "" --max-turns 3 < "$out/judge-prompt.md") > "$out/judge.md" 2>> "$out/judge.err" || true
+  (cd "$empty" && claude -p --model "$MODEL" --tools "" --max-turns 3 < "$out/judge-prompt.md") > "$out/judge.md" 2>> "$out/judge.err" || true
   rm -rf "$empty"
   row="$(python3 -I "$ROOT/scripts/evals_judge.py" parse --in "$out/judge.md" --case "$name" 2>/dev/null |
          python3 -I -c 'import json,sys; print(json.load(sys.stdin)["row"])' 2>/dev/null)" || true

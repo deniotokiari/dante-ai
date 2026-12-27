@@ -3,15 +3,20 @@
 # model credits (roughly $5-10 a run). Never runs on fork or Dependabot PRs: they get no secrets.
 name: evals
 
+# Every case runs on the PR author's Claude usage, so the suite runs once per PR, not on every push: when the PR
+# opens (or leaves draft), and again each time a writer adds the `evals` label (the run takes it off, so adding
+# it again re-runs). Only paths that local-mode evals exercise start it: unit-tested scripts and the Actions-only
+# dante-run.yml do not (design 5.9).
 on:
   pull_request:
+    types: [opened, reopened, ready_for_review, labeled]
     paths:
       - 'skills/**'
+      - '!skills/*/scripts/test_*.py'
       - 'agents/**'
       - 'commands/**'
       - 'templates/**'
-      - 'scripts/**'
-      - '.github/workflows/dante-run.yml'
+      - 'scripts/dante_init.py'
       - '.github/workflows/evals.yml'
 
 permissions:
@@ -24,7 +29,10 @@ concurrency:
 
 jobs:
   evals:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+      && !github.event.pull_request.draft
+      && (github.event.action != 'labeled' || github.event.label.name == 'evals')
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
@@ -33,6 +41,12 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
       CLAUDE_CODE_VERSION: "2.1.345" # the version the pinned claude-code-action runs
     steps:
+      - name: Take the evals label off
+        if: github.event.action == 'labeled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels/evals" >/dev/null || true
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.HEAD_SHA }}
