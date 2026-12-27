@@ -3,7 +3,7 @@ dante_version: 0.2.1
 pipeline: release
 reason: the intake asks to cut the next dante-ai release (0.3.0)
 stage: building
-roles_done: []
+roles_done: [devops]
 skipped: [po, ba, uiux, sa, qa: release]
 pr:
 qa_round: 0
@@ -20,3 +20,4 @@ runs: ["2026-12-27 plan", "2026-12-27 build"]
 
 ## Deviations
 
+- human-check: Canary (design 5.11), before merging: pin deniotokiari/dante-sandbox caller to the release PR head with `/dante:init --sha <head>` there, then run label -> plan -> `/dante approve` -> draft PR -> QA/REVIEWER -> COMMENT review -> one human review comment -> fix push; link the sandbox issue in the PR.
