@@ -118,5 +118,6 @@ jobs:
           case "$CODE" in
             0) echo "all cases passed" ;;
             3) echo "::warning::some cases hit their turn budget (BUDGET)" ;;
+            4) echo "::warning::the usage limit was hit (LIMIT); the cases after it were skipped: re-run after the reset" ;;
             *) echo "::error::eval cases failed (see the report comment)"; exit 1 ;;
           esac

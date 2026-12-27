@@ -11,9 +11,11 @@
 #                          the report's "Judge (advisory)" section and never change an outcome or the exit code
 #
 # Per case it prints one of: PASS <case> | FAIL <case>: <check> (one line per failed check) | BUDGET <case>: step <n>
-#   | ERROR <case>: step <n>: <message> (the session itself failed, e.g. a usage limit; counts as a failure)
+#   | ERROR <case>: step <n>: <message> (the session itself failed; counts as a failure)
+#   | LIMIT <case>: step <n>: <message> (the account's usage limit was hit; the remaining cases are skipped, since
+#     they would hit it too, and listed as SKIPPED)
 # Report: evals/reports/<UTC stamp>/report.md, with each step's JSON output next to it.
-# Exit: 0 all PASS · 1 any FAIL · 3 no FAIL but some BUDGET.
+# Exit: 0 all PASS · 1 any FAIL or ERROR · 3 no FAIL but some BUDGET · 4 no FAIL but a LIMIT (re-run after the reset).
 set -euo pipefail
 # Evals test local mode: the orchestrator and gh_ops switch to Actions mode on GITHUB_ACTIONS=true (a CI runner).
 unset GITHUB_ACTIONS
@@ -62,7 +64,7 @@ only_under() {  # only_under <role> <prefix>: the role has commits, and all thei
 EOF
 
 # --- one case -----------------------------------------------------------------------------------
-FAILS=0; BUDGETS=0
+FAILS=0; BUDGETS=0; LIMITED=0
 run_case() {
   local file="$1" name; name="$(basename "$file" .md)"
   local fixture max_turns; fixture="$(frontmatter "$file" fixture)"; max_turns="$(frontmatter "$file" max_turns)"
@@ -103,6 +105,11 @@ run_case() {
       local why; why="$(python3 -I -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get("result","")[:120].replace("|","/"))
 except Exception: print("no JSON output")' "$out/step-$n.json" | head -1)"
+      # A usage or rate limit is the account's state, not dante's behavior: stop the run (design 5.9).
+      if printf '%s' "$why" | grep -qiE "hit your .*limit|usage limit|rate limit"; then
+        echo "LIMIT $name: step $n: $why"; echo "| $name | LIMIT | step $n: $why |" >> "$REPORT"
+        LIMITED=1; return
+      fi
       echo "ERROR $name: step $n: $why"; echo "| $name | ERROR | step $n: $why |" >> "$REPORT"
       FAILS=$((FAILS+1)); return
     fi
@@ -179,6 +186,10 @@ if [ $# -gt 0 ]; then for c in "$@"; do cases+=("$CASES_DIR/$c.md"); done
 else for c in "$CASES_DIR"/*.md; do cases+=("$c"); done; fi
 for c in "${cases[@]}"; do
   [ -f "$c" ] || { echo "FAIL $(basename "$c" .md): no such case"; FAILS=$((FAILS+1)); continue; }
+  if [ $LIMITED = 1 ]; then
+    echo "SKIPPED $(basename "$c" .md): usage limit"; echo "| $(basename "$c" .md) | SKIPPED | usage limit hit earlier |" >> "$REPORT"
+    continue
+  fi
   run_case "$c"
 done
 rm -f "$HELPERS"
@@ -187,4 +198,4 @@ if [ -s "$REPORT_DIR/judge.rows" ]; then
   cat "$REPORT_DIR/judge.rows" >> "$REPORT"
 fi
 echo "report: $REPORT"
-if [ $FAILS -gt 0 ]; then exit 1; elif [ $BUDGETS -gt 0 ]; then exit 3; else exit 0; fi
+if [ $FAILS -gt 0 ]; then exit 1; elif [ $LIMITED = 1 ]; then exit 4; elif [ $BUDGETS -gt 0 ]; then exit 3; else exit 0; fi

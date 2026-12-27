@@ -538,7 +538,7 @@ Writes: CI config (or proposals), version files, CHANGELOG, `release-notes.md`, 
 
 | Skill / file | Purpose |
 |---|---|
-| `.claude/skills/dante-audit` | Runs only from the weekly job or when a human invokes it, never inside a dante run (its description says so). Reads the latest eval report and opens at most one improvement PR (5.9). Checklist: one hypothesis per PR; each change cites the failing case; general rules only (no fixture names); smallest diff; never delete cases or loosen checks or touch `evals/`. No failures → no PR. `[step 6]` It first sorts every non-PASS case: **infra** (`ERROR`, `BUDGET`, or a step log that shows an API error, a usage limit or a tool-call parse error) never gets a PR; **behavior** (a FAIL whose step logs and artifacts show dante doing the wrong thing). It fixes the first behavior case only, in `skills/`, `agents/`, `commands/` or `templates/`, runs `check_repo.py`, and opens the PR with `scripts/audit_pr.py` (its own folder), the only write it may make. |
+| `.claude/skills/dante-audit` | Runs only from the weekly job or when a human invokes it, never inside a dante run (its description says so). Reads the latest eval report and opens at most one improvement PR (5.9). Checklist: one hypothesis per PR; each change cites the failing case; general rules only (no fixture names); smallest diff; never delete cases or loosen checks or touch `evals/`. No failures → no PR. `[step 6]` It first sorts every non-PASS case: **infra** (`ERROR`, `BUDGET`, `LIMIT`, `SKIPPED`, or a step log that shows an API error, a usage limit or a tool-call parse error) never gets a PR; **behavior** (a FAIL whose step logs and artifacts show dante doing the wrong thing). It fixes the first behavior case only, in `skills/`, `agents/`, `commands/` or `templates/`, runs `check_repo.py`, and opens the PR with `scripts/audit_pr.py` (its own folder), the only write it may make. |
 | `.claude/skills/dante-audit/scripts/audit_pr.py` `[step 6]` | Opens the improvement PR: refuses a change outside `skills/ agents/ commands/ templates/` (so never `evals/`, `.github/`, `scripts/`, `.claude/`), refuses when an open PR from a `dante-audit/` branch exists (at most one), then branch `dante-audit/<YYYYMMDD>-<case>` from the default branch, one commit, push, `gh pr create`. Stdlib, tested. |
 | `evals/judge.md` | Rubric prompt (binary items) given to a fresh `claude -p` with only the artifacts. Advisory. `[step 6]` Items `J-n`, each answered `yes`, `no` or `n/a` with one line of evidence; `scripts/evals_judge.py` builds the prompt (the case's steps, each step's final message, every file of its run folder up to a size cap with the graded files first, the diff stat) and parses the answer. Items that don't apply to a pipeline by design are `n/a` (no criteria in `chore`, `release`, `init`; no `status.md` in `init`). |
 
@@ -1087,8 +1087,9 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   branch). The run id is the `dante/*` branch the setup or the first step created. Checks run on that branch
   with `REPO`, `ID`, `BR`, `DIR` and the helpers `field`, `art`, `role_files`, `only_under`. Per case it
   prints `PASS`, `FAIL <case>: <check>`, `BUDGET <case>: step <n>` (`--max-turns` hit) or `ERROR <case>:
-  step <n>: <message>` (the session itself failed, e.g. a usage limit); exit 0 all pass, 1 any FAIL or
-  ERROR, 3 only BUDGET. Reports go to `evals/reports/` (gitignored). It uses model credits and is not in
+  step <n>: <message>` (the session itself failed), or `LIMIT <case>: step <n>: <message>` when the account's
+  usage or rate limit was hit: the remaining cases are then `SKIPPED`, since they would hit it too; exit 0 all
+  pass, 1 any FAIL or ERROR, 3 only BUDGET, 4 a LIMIT and no FAIL (the workflows warn: re-run after the reset). Reports go to `evals/reports/` (gitignored). It uses model credits and is not in
   `ci.yml`. Evals run with Stitch off. **Usage** (rev 19): every step runs on one model, `DANTE_EVAL_MODEL`
   (default `sonnet`, as in CI), so a local run does not spend the usage limit on the user's default model; role
   subagents run in the foreground (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, as in `dante-run.yml`), so each
@@ -1128,7 +1129,7 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   and `workflow_dispatch` (optional `cases`); job `evals` runs `evals/run.sh --keep` on the default branch with
   the judge on (`DANTE_EVAL_JUDGE=1`), uploads the reports and case repos, and writes the report to the job
   summary (rev 19: a scheduled run is skipped when no commit in 7 days touched `skills agents commands templates
-scripts/dante_init.py evals`); job `audit` (after it, only when the report has a `FAIL` row: `ERROR` and `BUDGET` are infra) downloads them and runs `claude-code-action` with
+scripts/dante_init.py evals`); job `audit` (after it, only when the report has a `FAIL` row: `ERROR`, `BUDGET`, `LIMIT` and `SKIPPED` are infra) downloads them and runs `claude-code-action` with
   "/dante-audit <report dir> <case repos dir> <run URL>", `audit_pr.py` allow-listed by path. The PR body
   gives the "before" as the weekly run's outcome for the case (its URL); the "after" is the `evals.yml`
   comment on the PR.
