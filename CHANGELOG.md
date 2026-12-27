@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A PR event that Claude Code Action skipped (its workflow file differed from the default branch's, e.g. after a
+  pin bump) ended green with nothing done; dante now comments on the PR that a comment runs it again.
+
 ## [0.4.0] - 2026-12-27
 
 ### Upgrade notes

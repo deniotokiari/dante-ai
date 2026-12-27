@@ -971,6 +971,12 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   caller fail at startup, with no job run (`SP-39`). So a dante-ai release never adds a job permission that
   callers of the same `caller_version` don't grant; `actions: write` (the publish dispatch) comes with the
   next `caller_version` bump.
+- **Skipped session** (rev 22, sandbox #82): Anthropic's token exchange refuses a run whose workflow file differs
+  from the default branch's, and the action then ends *successfully* with no session. PR events run on the PR's
+  merge commit, which keeps the old `dante.yml` after the pin moves on the default branch (a Dependabot bump);
+  comment events run on the default branch and always pass. When the action leaves no `execution_file`, the step
+  `Report a skipped session` comments on the PR (or issue): comment on the PR to run it again. The events cursor
+  did not move, so the skipped event is handled by that next run.
 - **Optional Stitch** `[post-v0: step 8]`: `dante-run.yml` adds `--mcp-config` for `stitch` (http,
   `https://stitch.googleapis.com/mcp`, header `X-Goog-Api-Key` from the passed secret) only when that secret is
   non-empty, and allows `mcp__stitch__*`. No secret → no server.
