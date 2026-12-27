@@ -76,7 +76,7 @@ does a release cut by hand. `v0.2.0` is cut by hand; later releases go through a
 - Behavior checks: `bash evals/run.sh [--keep] [<case> …]` (default: every case; `DANTE_EVAL_JUDGE=1` adds the
   advisory judge, `evals/judge.md` via `scripts/evals_judge.py`). Each step is a new
   `claude -p` session on a fixture copy. It uses model credits and is not in `ci.yml`; outcomes `PASS` /
-  `FAIL` / `BUDGET` / `ERROR`, exit 0 / 1 / 3. `--keep` keeps the temp repo for inspection.
+  `FAIL` / `BUDGET` / `ERROR` / `LIMIT` (usage limit hit: later cases `SKIPPED`), exit 0 / 1 / 3 / 4. `--keep` keeps the temp repo for inspection.
   `.github/workflows/weekly.yml` runs every case with the judge each Monday (or by hand), then `dante-audit`.
   Every case spends the token owner's Claude usage: runs use `DANTE_EVAL_MODEL` (default `sonnet`); on a PR,
   `evals.yml` runs once when it opens, and again when a writer adds the `evals` label. Run single cases locally

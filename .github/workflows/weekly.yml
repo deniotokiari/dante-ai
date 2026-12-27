@@ -80,7 +80,7 @@ jobs:
           echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           r=$(sed -n 's/^report: //p' "$RUNNER_TEMP/evals.out" | tail -1)
           if [ -n "$r" ] && [ -f "$r" ]; then cat "$r" >> "$GITHUB_STEP_SUMMARY"; else echo "no report was written" >> "$GITHUB_STEP_SUMMARY"; fi
-          # Only FAIL rows can be behavior failures; ERROR and BUDGET are infra and never get a PR (design 5.2).
+          # Only FAIL rows can be behavior failures; ERROR, BUDGET, LIMIT and SKIPPED are infra and never get a PR (design 5.2).
           f=0; if [ -n "$r" ] && [ -f "$r" ]; then f=$(grep -c '^| [a-z0-9-]* | FAIL |' "$r" || true); fi
           echo "fails=${f:-0}" >> "$GITHUB_OUTPUT"
 
@@ -110,7 +110,7 @@ jobs:
 
   audit:
     needs: evals
-    # Runs only when the report has a FAIL row: with only ERROR or BUDGET (e.g. a usage limit) there is nothing it
+    # Runs only when the report has a FAIL row: with only ERROR, BUDGET or LIMIT there is nothing it
     # may fix, and it would spend credits when the limit is already hit.
     if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.audit) && needs.evals.outputs.fails != '' && needs.evals.outputs.fails != '0' }}
     runs-on: ubuntu-latest
@@ -166,5 +166,6 @@ jobs:
           case "$CODE" in
             0) echo "all cases passed" ;;
             3) echo "::warning::some cases hit their turn budget (BUDGET)" ;;
+            4) echo "::warning::the usage limit was hit (LIMIT); the cases after it were skipped: re-run after the reset" ;;
             *) echo "::error::eval cases failed (see the job summary)"; exit 1 ;;
           esac
