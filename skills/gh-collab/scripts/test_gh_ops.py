@@ -914,5 +914,59 @@ class Pinning(unittest.TestCase):
                                       {"GITHUB_REPOSITORY": R}), 0)
 
 
+class Attachments(unittest.TestCase):
+    PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 20
+    SIGNED = "https://private-user-images.githubusercontent.com/1/2-abc.png?jwt=SECRET&amp;x=1"
+
+    def html(self, *srcs):
+        return {"body_html": "".join(f'<p><img alt="a" src="{s}"></p>' for s in srcs)}
+
+    def run_op(self, issue_json, fetch):
+        gh = FakeGh({("GET", f"repos/{R}/issues/5"): issue_json})
+        with tempfile.TemporaryDirectory() as d:
+            res = g.attachments(gh, R, 5, d, fetch=fetch)
+            files = {os.path.basename(p): Path(p).read_bytes() for p in res["saved"]}
+        return gh, res, files
+
+    def test_saves_signed_github_images_and_asks_full_html(self):
+        got = []
+        gh, res, files = self.run_op(self.html(self.SIGNED), lambda u: got.append(u) or self.PNG)
+        self.assertEqual(got, ["https://private-user-images.githubusercontent.com/1/2-abc.png?jwt=SECRET&x=1"])
+        self.assertEqual(files, {"issue-5-image-1.png": self.PNG})
+        self.assertIn("Accept: application/vnd.github.full+json", gh.calls[0][3])
+        self.assertEqual(gh.writes(), [])
+
+    def test_never_fetches_other_hosts(self):
+        got = []
+        _, res, files = self.run_op(self.html("https://camo.githubusercontent.com/x", "https://evil.example/t.png",
+                                              "http://user-images.githubusercontent.com/a.png"),
+                                    lambda u: got.append(u) or self.PNG)
+        self.assertEqual((got, files, res["failed"]), ([], {}, []))
+
+    def test_failures_become_reasons_without_urls(self):
+        def fetch(u):
+            if "bad" in u:
+                raise OSError("boom " + u)
+            return b"<html>login</html>" if "html" in u else self.PNG
+        srcs = [f"https://private-user-images.githubusercontent.com/{n}?jwt=SECRET" for n in ("bad", "html", "ok")]
+        _, res, files = self.run_op(self.html(*srcs), fetch)
+        self.assertEqual(list(files), ["issue-5-image-3.png"])
+        self.assertEqual([f["image"] for f in res["failed"]], [1, 2])
+        self.assertNotIn("SECRET", json.dumps(res))
+
+    def test_caps_count_and_size(self):
+        srcs = [f"https://user-images.githubusercontent.com/{n}.png" for n in range(g.ATTACH_MAX + 1)]
+        _, res, files = self.run_op(self.html(*srcs), lambda u: self.PNG)
+        self.assertEqual((len(files), res["failed"][0]["image"]), (g.ATTACH_MAX, g.ATTACH_MAX + 1))
+        _, res, files = self.run_op(self.html(self.SIGNED), lambda u: self.PNG + b"x" * g.ATTACH_BYTES)
+        self.assertEqual((files, len(res["failed"])), ({}, 1))
+
+    def test_cli_rejects_dotdot_out(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}, clear=True), redirect_stderr(io.StringIO()):
+            self.assertEqual(g.main(["attachments", "--repo", R, "--issue", "5", "--out", "../x"],
+                                    run_gh=FakeGh()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

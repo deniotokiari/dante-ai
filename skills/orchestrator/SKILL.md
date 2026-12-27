@@ -259,7 +259,10 @@ A decline prints the reason and ends. It creates no branch, folder or `status.md
    audit's `runs` line says "audit").
 3. Run `dante:project-context` for `<id>`. It writes `<dir>project.md`.
 4. Use the redacted intake and its kinds from Step 1.5 (for an issue intake: redact the issue body the same
-   way now, before anything is written).
+   way now, before anything is written). **Issue intake in Actions mode:** run `dante:gh-collab` `attachments`
+   (the issue body's images, into `$RUNNER_TEMP/dante-attachments/`), then `save-attachment` on each saved file.
+   Each `failed` entry becomes an open question in `intake.md` ("image <n> of the issue could not be read:
+   <reason>; describe it or attach it again?"); a run with no images skips this.
 5. **quick-fix:** write `<dir>intake.md` from `templates/intake-quick-fix.md` (this skill's directory):
    `## Problem` holds the redacted text verbatim, and `G-1` restates the requested outcome from that text only.
    Then go to **Plan gate**.
