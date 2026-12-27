@@ -17,6 +17,11 @@ All notable changes to this project are documented here. The format follows
   checked `STITCH_API_KEY` secret, and the local `stitch` MCP server (key read from `$STITCH_API_KEY`).
 - In Actions, the issue body's images are saved to the run's `attachments/` (SP-7).
 
+### Fixed
+
+- A role reply without its `dante-result` block no longer stops the run at once: the orchestrator asks the role
+  once to report on the work it left (a long DEV task could stop with its work committed and passing).
+
 ### Changed
 
 - Evals: a usage limit is `LIMIT` (exit 4; later cases `SKIPPED`) and the workflows warn instead of failing.
