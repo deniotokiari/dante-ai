@@ -2,15 +2,15 @@
 dante_version: 0.2.1
 pipeline: release
 reason: the intake asks to cut the next dante-ai release (0.3.0)
-stage: awaiting-approval
+stage: building
 roles_done: []
 skipped: [po, ba, uiux, sa, qa: release]
 pr:
 qa_round: 0
 review_round: 0
-last_handled_at:
+last_handled_at: 2026-12-27T10:37:50Z 8118249171
 parent:
-runs: ["2026-12-27 plan"]
+runs: ["2026-12-27 plan", "2026-12-27 build"]
 ---
 
 ## Questions
