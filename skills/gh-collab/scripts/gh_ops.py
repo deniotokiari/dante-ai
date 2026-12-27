@@ -20,6 +20,8 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
   gh_ops.py split --repo R --issue N --slices-file J --status-path <root>/N/status.md
                     (only while origin/dante/N's status.md says split: pending; prints {"children": {S-n: n}, "deviations"})
   gh_ops.py links --repo R --issue N   (prints {"parent", "slice", "api_parent", "blocked_by": [{number, state}]})
+  gh_ops.py attachments --repo R --issue N --out DIR   (downloads the issue body's GitHub-hosted images into DIR;
+                    prints {"saved": [paths], "failed": [{"image": n, "reason"}]}; read-only on GitHub)
 In an Actions run (DANTE_ID set) every op is pinned: --repo must be $GITHUB_REPOSITORY, --issue $DANTE_ID, and
 --pr a PR from this repository's own branch dante/$DANTE_ID.
   gh_ops.py push --repo R --issue N   (git push of dante/N, only from branch dante/N)
@@ -30,7 +32,9 @@ import os
 import re
 import subprocess
 import sys
+import html
 import urllib.parse
+import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
 from dante_events import PLAN_LOGINS, SELF_LOGINS, _values  # noqa: E402
@@ -449,6 +453,73 @@ def push(run_git, issue):
     run_git(["push", "-u", "origin", f"refs/heads/{head}:refs/heads/{head}"])
 
 
+# --- attachments (design 5.2 gh-collab, SP-7) -------------------------------------------------------------
+# The REST API's body_html carries each uploaded image as a signed, short-lived URL (private-user-images…?jwt=…),
+# which downloads without a token, also for a private repository. Only GitHub's own image hosts are fetched: an
+# external image (camo proxy, any other host) is the author's server, and fetching it would tell them the runner's
+# address. The signed URLs are never printed or written: they are credentials for a few minutes.
+IMAGE_HOSTS = ("private-user-images.githubusercontent.com", "user-images.githubusercontent.com")
+ATTACH_MAX = 10
+ATTACH_BYTES = 10 * 1024 * 1024
+_MAGIC = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpg"), (b"GIF87a", "gif"), (b"GIF89a", "gif"))
+
+
+def _image_urls(body_html):
+    urls = []
+    for src in re.findall(r"<img\b[^>]*?\bsrc=\"([^\"]+)\"", body_html or ""):
+        u = html.unescape(src)
+        parts = urllib.parse.urlsplit(u)
+        if parts.scheme == "https" and parts.hostname in IMAGE_HOSTS and u not in urls:
+            urls.append(u)
+    return urls
+
+
+def _kind(data):
+    for magic, ext in _MAGIC:
+        if data.startswith(magic):
+            return ext
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _real_fetch(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "dante-gh-ops"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        data = r.read(ATTACH_BYTES + 1)
+    return data
+
+
+def attachments(run_gh, repo, issue, out, fetch=None):
+    fetch = fetch or _real_fetch
+    issue_json = json.loads(run_gh(["api", f"repos/{repo}/issues/{int(issue)}",
+                                    "-H", "Accept: application/vnd.github.full+json"]))
+    urls = _image_urls(issue_json.get("body_html", ""))
+    os.makedirs(out, exist_ok=True)
+    saved, failed = [], []
+    for n, url in enumerate(urls, 1):
+        if n > ATTACH_MAX:
+            failed.append({"image": n, "reason": f"more than {ATTACH_MAX} images"})
+            continue
+        try:
+            data = fetch(url)
+        except Exception as e:  # noqa: BLE001 - any download failure becomes an open question, never a stop
+            failed.append({"image": n, "reason": f"download failed ({type(e).__name__})"})
+            continue
+        if len(data) > ATTACH_BYTES:
+            failed.append({"image": n, "reason": f"over {ATTACH_BYTES // (1024 * 1024)} MB"})
+            continue
+        ext = _kind(data)
+        if not ext:
+            failed.append({"image": n, "reason": "not a PNG, JPEG, GIF or WebP image"})
+            continue
+        path = os.path.join(out, f"issue-{int(issue)}-image-{n}.{ext}")
+        with open(path, "wb") as f:
+            f.write(data)
+        saved.append(path)
+    return {"saved": saved, "failed": failed}
+
+
 def _real_git(args):
     p = subprocess.run(["git", *args], capture_output=True, text=True, timeout=300)
     if p.returncode != 0:
@@ -485,7 +556,8 @@ def main(argv=None, run_gh=None, run_git=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state", "review-post",
-                 "reply", "resolve-threads", "push", "merged", "close", "split", "links", "automerge-state"):
+                 "reply", "resolve-threads", "push", "merged", "close", "split", "links", "automerge-state",
+                 "attachments"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
         if name in ("pr-ready", "review-post", "reply", "resolve-threads", "merged"):
@@ -516,6 +588,8 @@ def main(argv=None, run_gh=None, run_git=None):
             s.add_argument("--id", required=True)
             s.add_argument("--body-file", required=True)
             s.add_argument("--update", action="store_true")
+        if name == "attachments":
+            s.add_argument("--out", required=True)
         if name == "label":
             s.add_argument("--stage", required=True, choices=("none",) + STAGES)
     a = ap.parse_args(argv)
@@ -584,6 +658,10 @@ def main(argv=None, run_gh=None, run_git=None):
             status = (run_git or _real_git)(["show", f"origin/dante/{int(a.issue)}:{a.status_path}"])
             with open(a.slices_file, encoding="utf-8") as f:
                 print(json.dumps(split(gh, a.repo, a.issue, json.load(f), status)))
+        elif a.cmd == "attachments":
+            if ".." in a.out.split(os.sep):
+                raise ValueError("bad --out")
+            print(json.dumps(attachments(gh, a.repo, a.issue, a.out)))
         elif a.cmd == "links":
             print(json.dumps(links(gh, a.repo, a.issue)))
         elif a.cmd == "ensure-dante":
