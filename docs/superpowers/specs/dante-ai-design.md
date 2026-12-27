@@ -1090,7 +1090,7 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   step <n>: <message>` (the session itself failed), or `LIMIT <case>: step <n>: <message>` when the account's
   usage or rate limit was hit: the remaining cases are then `SKIPPED`, since they would hit it too; exit 0 all
   pass, 1 any FAIL or ERROR, 3 only BUDGET, 4 a LIMIT and no FAIL (the workflows warn: re-run after the reset). Reports go to `evals/reports/` (gitignored). It uses model credits and is not in
-  `ci.yml`. Evals run with Stitch off. **Usage** (rev 19): every step runs on one model, `DANTE_EVAL_MODEL`
+  `ci.yml`. Evals run with Stitch off (`--strict-mcp-config`: no user MCP servers). **Usage** (rev 19): every step runs on one model, `DANTE_EVAL_MODEL`
   (default `sonnet`, as in CI), so a local run does not spend the usage limit on the user's default model; role
   subagents run in the foreground (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, as in `dante-run.yml`), so each
   step's JSON covers the whole session; each report row ends with the case's list-price cost and turns.
@@ -1534,7 +1534,7 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
    (`product` FAIL: `project refreshed`), classed it as behavior and opened PR #30 through `audit_pr.py`
    (one orchestrator rule made a Walk-tasks step); its `evals.yml` run passed `project refreshed` and 11 of
    12 cases. `product` then stopped on a DEV reply with no `dante-result` block, a separate failure left
-   for the next audit. The `claude-code-action` path of the `audit` job has not yet run on a real failure.
+   for the next audit (fixed by rev 22's result-block re-ask; PR #37's `evals.yml`: 12/12 PASS). The `claude-code-action` path of the `audit` job has not yet run on a real failure: after rev 22 no case fails, and the audit never runs on an invented one (it may not touch `evals/`), so it waits for the next real FAIL in a weekly run.
 7. **Auto-merge:** disarm step + gate job, `automerge_gate.py` + its test (incl. risk cases: each category
    by path, by term, by `Risk: high`, by a missing `Risk:` line), inputs, `dante:no-automerge`, REVIEWER's
    `Risk:` line. Spike first: `SP-25`–`SP-31`.
@@ -1551,6 +1551,11 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
 8. **Stitch visual pass** (optional). Spike first: `SP-32`.
    **Done when:** with `stitch: on`, a UI case writes `design/*.png` + `design/stitch.md`; with it off, or
    with a failing key, the same case passes text-only with a `skipped[]` entry.
+   **Done** (2026-12-27, rev 22): sandbox #78 (`stitch: on`, `STITCH_API_KEY`, caller pinned by sandbox #77) planned
+   a web page with `design/S-todos.png`, `design/stitch.md` (one deviation noted, `design.md` wins) and the image in
+   the plan comment; the `stitch-off` eval case (`stitch: on`, no server: evals pass `--strict-mcp-config`) PASS
+   with `stitch` in `skipped` and a text-only plan. A failing key takes the same skip path (UI/UX's "any Stitch
+   error" rule); it was not run separately.
 9. **Own GitHub App** (later, optional). Spike first: `SP-33`.
    **Done when:** `/dante:init --app` creates the app and a sandbox run comments and pushes as it.
 
@@ -1594,7 +1599,7 @@ scratch run.
 | SP-29 | Rulesets with 0 approvals + required Code Owner review behave as 5.12 Backstops say | 5.12 Backstops | not decided: choose at the spike | 7 | partly (2026-12-27, sandbox #63, #64): with 0 approvals and Code Owner review required, a PR on an owned path merged when its author was the only code owner. A PR by another identity (dante's) on an owned path: the step 7 sandbox check |
 | SP-30 | `--auto` and `--match-head-commit` under a merge queue | 5.12 rule 5 | not decided: choose at the spike | 7 | not testable (2026-12-27): a user-owned repo can't create a `merge_queue` rule (422); rev 20: the gate refuses when the base has one |
 | SP-31 | A ruleset bypass limited to one merge identity the model never holds | 5.12 Backstops (later) | the gap stays, as stated | later | |
-| SP-32 | Stitch: tool names, generation auth with an API key (reported flaky in 2026), PNG download, conditional `--mcp-config` in the action, image links in issue comments | 5.2 UI/UX visual pass | the pass stays off | 8 | yes, partly (2026-12-27, a scratch project): 18 tools (`create_project`, `generate_screen_from_text`, `edit_screens`, `get_screen`, `download_file`, design-system tools, …); the API key works for reads and generation (one mobile screen in 86 s, with a generated design system); `download_file` returns `{image: <base64>}` as text (88 KB for one screen), so the PNG comes from the file's `downloadUrl` with the key header (`{dataString: <base64>}`) in a script. The conditional `--mcp-config` and image links in comments: the step 8 sandbox check |
+| SP-32 | Stitch: tool names, generation auth with an API key (reported flaky in 2026), PNG download, conditional `--mcp-config` in the action, image links in issue comments | 5.2 UI/UX visual pass | the pass stays off | 8 | yes, partly (2026-12-27, a scratch project): 18 tools (`create_project`, `generate_screen_from_text`, `edit_screens`, `get_screen`, `download_file`, design-system tools, …); the API key works for reads and generation (one mobile screen in 86 s, with a generated design system); `download_file` returns `{image: <base64>}` as text (88 KB for one screen), so the PNG comes from the file's `downloadUrl` with the key header (`{dataString: <base64>}`) in a script. In Actions (sandbox #78, run 52117319939): the `Stitch` step's `--mcp-config` (only with the secret) gave UI/UX the tools, `stitch_fetch.py` saved `design/S-todos.png` (103 KB), and the plan comment's `blob/dante/<n>/…png?raw=true` image renders (200 `image/png`; public repo) |
 | SP-33 | Own app: manifest flow with a localhost redirect, OIDC token minting for org apps | 5.8 Own GitHub App | the Claude GitHub App stays | 9 | |
 | SP-34 | A skill can find its own files, and `${CLAUDE_PLUGIN_ROOT}` / `$ARGUMENTS` expand in command and skill bodies | 5.2 gh-collab (`redact.py` path), commands | pass the paths in prompts | 1 | yes (2026-12-20): skills get a "Base directory" header; `${CLAUDE_PLUGIN_ROOT}` expands in commands and skills; `$ARGUMENTS` is substituted as raw text (quotes kept), so commands must not paste it into shell |
 | SP-35 | An image pasted in a local chat can be written to a file in `attachments/` | 5.7 local intake screenshots | ask for file paths and copy those files | 1 | pending (needs an interactive paste); fallback in use |

@@ -12,7 +12,7 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
   through issues labelled `dante`. Step 5 runs in three parts: 5(a) `release` (DEVOPS, `devops-release`, the
   `release-tag` and `merged` jobs) is done: `v0.2.0` was cut by hand, and dante cut `v0.2.1` through its own `release` pipeline (#21, #22; design §7.1 step 5(a)). 5(b) `chore` (DEVOPS `devops-ci`: `ci`, `deps`, `audit`; context
   refresh; caller-contract checks) is done (#24; sandbox #44–#48). 5(c) `product` + splitting (design rev 17: the `product` pipeline,
-  `gh_ops.py split` / `links`, child runs) is done (#25; sandbox #54–#58). Step 5 is complete. Step 6 (self-improvement: judge, `weekly.yml`, `dante-audit`) is done (#26–#30). Step 7 (auto-merge: `scripts/automerge_gate.py`, the `gate` and `push-disarm` jobs, REVIEWER's `Risk:` line; off by default) is done (#32; sandbox #65–#71). Build order:
+  `gh_ops.py split` / `links`, child runs) is done (#25; sandbox #54–#58). Step 5 is complete. Step 6 (self-improvement: judge, `weekly.yml`, `dante-audit`) is done (#26–#30). Step 7 (auto-merge: `scripts/automerge_gate.py`, the `gate` and `push-disarm` jobs, REVIEWER's `Risk:` line; off by default) is done (#32; sandbox #65–#71). Step 8 (Stitch visual pass: `stitch: on` + `STITCH_API_KEY`, `skills/uiux-design/scripts/stitch_fetch.py`; off by default) is done (sandbox #77, #78). Build order:
   design doc, §7.
 - Actions are tested in the private sandbox `deniotokiari/dante-sandbox`, whose caller pins a dante-ai commit.
 
@@ -68,6 +68,7 @@ does a release cut by hand. `v0.2.0` is cut by hand; later releases go through a
   - `python3 -I -m unittest discover -s skills/gh-collab/scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s skills/devops-release/scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s skills/devops-ci/scripts -p 'test_*.py'`
+  - `python3 -I -m unittest discover -s skills/uiux-design/scripts -p 'test_*.py'`
   - `python3 -I -m unittest discover -s .claude/skills/dante-audit/scripts -p 'test_*.py'`
   - `bash .claude/skills/docs-garden/tests/test_check.sh`: must end with PASS (the finding lines before it
     come from test fixtures and are expected).
