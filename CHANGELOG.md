@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
   UI/UX renders each GUI screen of `design.md` and saves `design/<screen-id>.png` and `design/stitch.md`; the
   plan links them. Without the key, or on any Stitch error, the design stays text-only with a `skipped` entry.
   Optional: re-run `/dante:init` to get the `STITCH_API_KEY` line in `.github/workflows/dante.yml`.
+- `/dante:init --stitch [--stitch-key-file <path> | --stitch-key-env <NAME>]` sets Stitch up: `stitch: on`, the
+  checked `STITCH_API_KEY` secret, and the local `stitch` MCP server (key read from `$STITCH_API_KEY`).
 - In Actions, the issue body's images are saved to the run's `attachments/` (SP-7).
 
 ### Changed

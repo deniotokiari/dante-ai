@@ -1063,7 +1063,11 @@ reviewed like any other: by hand, or `/dante:init --automerge`, rev 21). With `-
 locally export `STITCH_API_KEY` (the PNG download reads it) and `claude mcp add --scope user --transport http stitch
 https://stitch.googleapis.com/mcp --header 'X-Goog-Api-Key: ${STITCH_API_KEY}'`; in Actions add repo secret `STITCH_API_KEY` (a team Google account's key) and the
 caller's optional secret line. Intake text, `design.md` and tokens go to Google (Labs terms; human review
-possible): don't enable for confidential projects. `/dante:init` doesn't prompt for it.
+possible): don't enable for confidential projects. `/dante:init` doesn't prompt for it; `/dante:init --stitch` (rev 22) sets it
+up after a yes to that warning: `stitch: on` in the block, `--stitch-key-file <path>` / `--stitch-key-env <NAME>` → `dante_init.py
+stitch-key` checks the key with one read-only Stitch call (`list_projects`: the handshake and `tools/list` accept any
+key) and sets `STITCH_API_KEY` on stdin, and, with another yes, the user-scope `stitch` server whose header is
+`${STITCH_API_KEY}` (Claude Code expands it; the key is never written to a config).
 
 **Own GitHub App (optional, user decision)** `[post-v0: step 9]`: for a dante-named bot identity instead of
 `claude[bot]`. `/dante:init --app` creates a private, webhook-less app `<owner>-dante` via the manifest flow,
