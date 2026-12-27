@@ -6,7 +6,7 @@ updated: 2026-12-27
 
 # dante-ai — Design
 
-Status: active, rev 20 · Date: 2026-12-27 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 21 · Date: 2026-12-27 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -1042,9 +1042,22 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
 **Commit identity:** commits and PRs use the Claude GitHub App token, so the project's own CI runs on dante
 PRs and DEV's fix pushes.
 
-**Auto-merge (optional, not part of setup)** `[post-v0: step 7]`: the user sets `automerge: on` in the caller (a workflow edit,
-reviewed like any other). `/dante:init` run with that request checks "Allow auto-merge" and required status
-checks on the default branch and prints the backstops (5.12); it never changes repo settings.
+**Auto-merge (optional, not part of setup)** `[post-v0: step 7]`: `automerge: on` in the caller (a workflow edit,
+reviewed like any other: by hand, or `/dante:init --automerge`, rev 21). With `--automerge`, init also:
+- writes `.github/CODEOWNERS` owning `/.github/`, `**/CODEOWNERS`, `/.claude/` and `**/CLAUDE.md` for the
+  person running it, only when the repo has no CODEOWNERS file (an existing one is never changed);
+- `init automerge-settings` reads the repo and plans "Allow auto-merge" plus a ruleset "dante auto-merge
+  backstops" on `~DEFAULT_BRANCH` holding only the missing rules among a required status check (the person
+  picks from the checks that ran on the default branch, dante's own left out) and Code Owner review (0
+  approvals); with their yes, `--apply` makes them with the person's own `gh` login. These are the only repo
+  settings dante ever changes, only here: locally, never from Actions, never an existing rule. It refuses on
+  a private repo on a free plan, a merge queue, no admin access, no check on the default branch, or a
+  same-named ruleset that doesn't do its job;
+- with `--merge-token-file <path>` or `--merge-token-env <NAME>`, `init merge-token` reads the token itself
+  (the model never reads it; a token in the command arguments is refused and called leaked), checks it (a
+  human writer's, can read the repo's PRs) and sets `DANTE_MERGE_TOKEN` through `gh secret set` on stdin,
+  printing only the owner; `--delete-file` removes the file after. GitHub has no API that creates a PAT, so
+  the person makes it in the browser.
 
 **Stitch visuals (optional, not part of setup)** `[post-v0: step 8]`: set `stitch: on` in the CLAUDE.md dante block;
 locally `claude mcp add --scope user --transport http stitch https://stitch.googleapis.com/mcp --header
@@ -1269,7 +1282,7 @@ the `automerge*` inputs and `dante:no-automerge` are step 7.
   `refused: high-risk (auth: src/session.ts; reviewer: payment)`), recorded in `status.md` by the next run, and
   comments one line. Native auto-merge then waits for required checks (and any required approvals, which only
   a human can give).
-- **Backstops** (`/dante:init` prints them; dante never changes repo settings; rulesets need a public repo or a
+- **Backstops** (`/dante:init` prints them, and with `--automerge` sets them up locally after a yes, 5.8; a dante run never changes repo settings; rulesets need a public repo or a
   paid plan): a ruleset on the default branch
   with required status checks (the project's CI) and "Require review from Code Owners", plus CODEOWNERS
   covering `.github/**` and the automation files above. **What this does not guarantee** (rev 5): the model

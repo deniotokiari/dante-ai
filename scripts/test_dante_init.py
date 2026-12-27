@@ -501,3 +501,241 @@ class LocalOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- auto-merge setup (design 5.8, 5.12) ------------------------------------------------------------
+
+class GhCalls:
+    """Answers `gh` from {(method, path): (status, data)}; GETs to unknown paths are 404s, writes succeed.
+    Records (method, path, stdin, env) for every call."""
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, args, stdin=None, env=None):
+        method = args[args.index("-X") + 1] if "-X" in args else "GET"
+        path = next((a for a in args[1:] if a.startswith(("repos/", "user"))), " ".join(args))
+        self.calls.append((method, path, stdin, env))
+        status, data = self.answers.get((method, path), (404, None) if method == "GET" else (200, {}))
+        if status == 200:
+            return 0, json.dumps(data), ""
+        return 1, "", f"gh: error (HTTP {status})"
+
+    def writes(self):
+        return [(m, p, json.loads(s) if s and s.startswith("{") else s) for m, p, s, _ in self.calls if m != "GET"]
+
+
+class AutomergeCaller(unittest.TestCase):
+    def test_automerge_uncomments_the_input(self):
+        out = di.render_caller(CALLER, SHA1, "v0.3.0", None, automerge=True)
+        self.assertIn('\n      automerge: "on"\n', out)
+        self.assertNotIn('# automerge: "on"', out)
+        self.assertNotIn('\n      automerge: "on"\n', di.render_caller(CALLER, SHA1, "v0.3.0", None))
+
+    def test_automerge_on_an_existing_caller(self):
+        old = di.render_caller(CALLER, SHA1, "v0.2.1", None)
+        old = old.replace('# automerge_deny: ""', 'automerge_deny: "infra/**"')
+        out = di.render_caller(CALLER, SHA2, "v0.3.0", old, automerge=True)
+        self.assertEqual(out.count("automerge:"), 1)
+        self.assertIn('\n      automerge: "on"\n', out)
+        self.assertIn('automerge_deny: "infra/**"', out)
+        self.assertEqual(di.render_caller(CALLER, SHA2, "v0.3.0", out, automerge=True), out)
+
+    def test_automerge_off_keeps_an_existing_on(self):
+        on = di.render_caller(CALLER, SHA1, "v0.3.0", None, automerge=True)
+        self.assertIn('\n      automerge: "on"\n', di.render_caller(CALLER, SHA2, "v0.3.0", on))
+
+
+class Codeowners(unittest.TestCase):
+    def repo(self):
+        root = Path(tempfile.mkdtemp())
+        subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+        return root
+
+    def test_created_when_none(self):
+        root = self.repo()
+        res = di.write(root, SHA1, "v0.3.0", None, None, automerge=True, codeowner="alice")
+        self.assertEqual(res["codeowners"], "created")
+        self.assertIn(".github/CODEOWNERS", res["changed"])
+        text = (root / ".github/CODEOWNERS").read_text()
+        for line in ("/.github/ @alice", "**/CODEOWNERS @alice", "/.claude/ @alice", "**/CLAUDE.md @alice"):
+            self.assertIn(line + "\n", text)
+        self.assertEqual(di.write(root, SHA1, "v0.3.0", None, None, automerge=True, codeowner="alice")["changed"], [])
+
+    def test_existing_file_left_alone(self):
+        for rel in ("CODEOWNERS", "docs/CODEOWNERS", ".github/CODEOWNERS"):
+            root = self.repo()
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text("* @team\n")
+            res = di.write(root, SHA1, "v0.3.0", None, None, automerge=True, codeowner="alice")
+            self.assertEqual(res["codeowners"], f"existing:{rel}")
+            self.assertEqual((root / rel).read_text(), "* @team\n")
+            self.assertNotIn("CODEOWNERS", " ".join(res["changed"]))
+
+    def test_without_automerge_no_codeowners(self):
+        root = self.repo()
+        res = di.write(root, SHA1, "v0.3.0", None, None)
+        self.assertEqual(res["codeowners"], "skipped")
+        self.assertFalse((root / ".github/CODEOWNERS").exists())
+
+    def test_bad_login_refused(self):
+        with self.assertRaises(ValueError):
+            di.write(self.repo(), SHA1, "v0.3.0", None, None, automerge=True, codeowner="a b\n* @x")
+        with self.assertRaises(ValueError):
+            di.write(self.repo(), SHA1, "v0.3.0", None, None, automerge=True)
+
+
+def settings(over=None):
+    a = {("GET", f"repos/{R}"): (200, {"allow_auto_merge": False, "private": False,
+                                       "permissions": {"admin": True}}),
+         ("GET", f"repos/{R}/rules/branches/{B}"): (200, []),
+         ("GET", f"repos/{R}/rulesets"): (200, []),
+         ("GET", f"repos/{R}/commits/{B}/check-runs?per_page=100"):
+             (200, {"check_runs": [{"name": "test"}, {"name": "lint"}, {"name": "test"},
+                                   {"name": "dante / resolve"}]})}
+    a.update(over or {})
+    return GhCalls(a)
+
+
+class AutomergeSettings(unittest.TestCase):
+    def test_plan_asks_for_a_check(self):
+        gh = settings()
+        plan = di.automerge_settings(gh, R, B, [], apply=False)
+        self.assertEqual(plan["needs"], "checks")
+        self.assertEqual(plan["candidates"], ["lint", "test"])
+        self.assertIsNone(plan["blocked"])
+        self.assertEqual(gh.writes(), [])
+
+    def test_plan_then_apply(self):
+        plan = di.automerge_settings(settings(), R, B, ["test"], apply=False)
+        self.assertEqual((plan["needs"], plan["allow_auto_merge"], plan["ruleset"]), (None, "needed", "needed"))
+        gh = settings()
+        done = di.automerge_settings(gh, R, B, ["test"], apply=True)
+        self.assertEqual((done["allow_auto_merge"], done["ruleset"]), ("set", "created"))
+        (m1, p1, b1), (m2, p2, b2) = gh.writes()
+        self.assertEqual((m1, p1, b1), ("PATCH", f"repos/{R}", {"allow_auto_merge": True}))
+        self.assertEqual((m2, p2), ("POST", f"repos/{R}/rulesets"))
+        self.assertEqual(b2["name"], di.RULESET_NAME)
+        self.assertEqual(b2["conditions"]["ref_name"]["include"], ["~DEFAULT_BRANCH"])
+        rules = {r["type"]: r["parameters"] for r in b2["rules"]}
+        self.assertEqual(rules["required_status_checks"]["required_status_checks"], [{"context": "test"}])
+        self.assertTrue(rules["pull_request"]["require_code_owner_review"])
+        self.assertEqual(rules["pull_request"]["required_approving_review_count"], 0)
+
+    def test_nothing_to_do(self):
+        gh = settings({("GET", f"repos/{R}"): (200, {"allow_auto_merge": True, "permissions": {"admin": True}}),
+                         ("GET", f"repos/{R}/rules/branches/{B}"): (200, [
+                             {"type": "required_status_checks", "parameters": {
+                                 "required_status_checks": [{"context": "ci"}]}},
+                             {"type": "pull_request", "parameters": {"require_code_owner_review": True,
+                                                                     "required_approving_review_count": 1}}])})
+        done = di.automerge_settings(gh, R, B, [], apply=True)
+        self.assertEqual((done["allow_auto_merge"], done["ruleset"], done["needs"]), ("on", "present", None))
+        self.assertEqual(done["required_checks"], ["ci"])
+        self.assertEqual(gh.writes(), [])
+
+    def test_only_the_missing_rule_is_added(self):
+        gh = settings({("GET", f"repos/{R}/rules/branches/{B}"): (200, [
+            {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci"}]}}])})
+        di.automerge_settings(gh, R, B, [], apply=True)
+        body = [b for m, p, b in gh.writes() if p.endswith("/rulesets")][0]
+        self.assertEqual([r["type"] for r in body["rules"]], ["pull_request"])
+
+    def test_blocked(self):
+        cases = {
+            "admin": {("GET", f"repos/{R}"): (200, {"allow_auto_merge": False, "permissions": {"push": True}})},
+            "paid plan": {("GET", f"repos/{R}/rules/branches/{B}"): (402, None)},
+            "merge queue": {("GET", f"repos/{R}/rules/branches/{B}"): (200, [{"type": "merge_queue"}])},
+            "no CI check": {("GET", f"repos/{R}/commits/{B}/check-runs?per_page=100"): (200, {"check_runs": []})},
+            "exists": {("GET", f"repos/{R}/rulesets"): (200, [{"name": di.RULESET_NAME, "id": 5}])},
+        }
+        for word, over in cases.items():
+            gh = settings(over)
+            res = di.automerge_settings(gh, R, B, [], apply=True)
+            self.assertIn(word, res["blocked"] or "", word)
+            self.assertEqual(gh.writes(), [], word)
+
+    def test_candidates_from_merged_prs_when_ci_runs_only_on_prs(self):
+        gh = settings({("GET", f"repos/{R}/commits/{B}/check-runs?per_page=100"): (200, {"check_runs": []}),
+                       ("GET", f"repos/{R}/pulls?state=closed&base={B}&sort=updated&direction=desc&per_page=10"):
+                           (200, [{"merged_at": None, "head": {"sha": "a" * 40}},
+                                  {"merged_at": "2026-12-27T09:39:35Z", "head": {"sha": "b" * 40}}]),
+                       ("GET", f"repos/{R}/commits/{'b' * 40}/check-runs?per_page=100"):
+                           (200, {"check_runs": [{"name": "test"}, {"name": "dante / gate"}]})})
+        plan = di.automerge_settings(gh, R, B, [], apply=False)
+        self.assertEqual((plan["needs"], plan["candidates"]), ("checks", ["test"]))
+        self.assertFalse([c for c in gh.calls if c[1].endswith(f"{'a' * 40}/check-runs?per_page=100")],
+                         "a closed, unmerged PR's checks don't count")
+
+    def test_unknown_check_refused(self):
+        with self.assertRaisesRegex(ValueError, "not a check"):
+            di.automerge_settings(settings(), R, B, ["tset"], apply=False)
+
+    def test_settings_402_from_real_gh_text(self):
+        gh = settings({("GET", f"repos/{R}/rules/branches/{B}"): (403, None)})
+        self.assertIn("could not read", di.automerge_settings(gh, R, B, ["test"], apply=True)["blocked"])
+
+
+TOKEN = "github_pat_" + "A1b2" * 10
+
+
+def token_gh(over=None):
+    a = {("GET", "user"): (200, {"login": "alice", "type": "User"}),
+         ("GET", f"repos/{R}/pulls?per_page=1"): (200, []),
+         ("GET", f"repos/{R}/collaborators/alice/permission"): (200, {"permission": "write"}),
+         ("GET", f"secret set DANTE_MERGE_TOKEN --repo {R}"): (200, {})}
+    a.update(over or {})
+    return GhCalls(a)
+
+
+class MergeToken(unittest.TestCase):
+    def test_sets_the_secret_on_stdin(self):
+        gh = token_gh()
+        self.assertEqual(di.merge_token(gh, R, TOKEN + "\n"), {"set": True, "owner": "alice", "kind": "fine-grained"})
+        user, pulls = gh.calls[0], gh.calls[1]
+        self.assertEqual(user[3]["GH_TOKEN"], TOKEN)
+        self.assertEqual(pulls[3]["GH_TOKEN"], TOKEN)
+        perm = [c for c in gh.calls if c[1].endswith("/permission")][0]
+        self.assertIsNone(perm[3], "the writer check uses the person's own gh login")
+        secret = gh.calls[-1]
+        self.assertEqual(secret[1], f"secret set DANTE_MERGE_TOKEN --repo {R}")
+        self.assertEqual(secret[2], TOKEN)
+        for m, p, s, e in gh.calls:
+            self.assertNotIn(TOKEN, p)
+
+    def test_refusals_never_store_or_echo_the_token(self):
+        cases = {
+            "empty": ("  \n", {}),
+            "a bot": (TOKEN, {("GET", "user"): (200, {"login": "ci[bot]", "type": "Bot"})}),
+            "rejected": (TOKEN, {("GET", "user"): (401, None)}),
+            "can't read": (TOKEN, {("GET", f"repos/{R}/pulls?per_page=1"): (404, None)}),
+            "write access": (TOKEN, {("GET", f"repos/{R}/collaborators/alice/permission"):
+                                     (200, {"permission": "read"})}),
+            "not a GitHub token": ("hunter2", {}),
+        }
+        for word, (value, over) in cases.items():
+            gh = token_gh(over)
+            with self.assertRaises(ValueError) as cm:
+                di.merge_token(gh, R, value)
+            self.assertIn(word, str(cm.exception), word)
+            self.assertNotIn(TOKEN, str(cm.exception))
+            self.assertFalse([c for c in gh.calls if c[1].startswith("secret")], word)
+
+    def test_classic_token_kind(self):
+        self.assertEqual(di.merge_token(token_gh(), R, "ghp_" + "x" * 36)["kind"], "classic")
+
+    def test_cli_reads_file_or_env_and_prints_no_token(self):
+        from unittest import mock
+        d = Path(tempfile.mkdtemp())
+        f = d / "tok.txt"
+        f.write_text(TOKEN + "\n")
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        for argv, extra in ((["--file", str(f), "--delete-file"], {}), (["--env", "MY_TOK"], {"MY_TOK": TOKEN})):
+            gh = token_gh()
+            with mock.patch.dict(os.environ, {**env, **extra}, clear=True), \
+                    mock.patch.object(di, "_gh_run", gh), \
+                    mock.patch("sys.stdout", new_callable=__import__("io").StringIO) as out:
+                rc = di.main(["merge-token", "--repo", R, *argv])
+            self.assertEqual(rc, 0)
+            self.assertNotIn(TOKEN, out.getvalue())
+            self.assertEqual(json.loads(out.getvalue())["owner"], "alice")
+        self.assertFalse(f.exists(), "--delete-file removes the file once the secret is set")

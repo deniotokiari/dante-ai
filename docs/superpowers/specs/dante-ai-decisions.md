@@ -290,3 +290,11 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Pushes after arming | also disarm on `pull_request: synchronize` from anyone but dante (`SP-26`: the new head merges) | disarm only at the start of dante runs (a human push without a comment would merge unreviewed) | Claude |
 | Merge queue | refuse when the base has a `merge_queue` rule (`SP-30` not testable on a user-owned repo) | arm into the queue without knowing what `--match-head-commit` guarantees there | Claude |
 | Rule 5 source | `rules/branches` (`SP-28`), 403 refuses | branch protection API (rulesets are what the backstops ask for) | Claude |
+
+**Rev 21 decisions** (`/dante:init --automerge`, 2026-12-27):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Who sets up auto-merge | `/dante:init --automerge` sets "Allow auto-merge", a ruleset (required check + Code Owner review, only what's missing) and CODEOWNERS, locally with the person's `gh` login after their yes; the "dante never changes settings" rule keeps holding for every run in Actions | print the steps only (rev 20: several manual settings pages); let a dante run in Actions set them (its token would set its own backstops) | user (asked for minimum manual steps), Claude (local only) |
+| Merge token input | `--merge-token-file` / `--merge-token-env`, read only by `dante_init.py merge-token`, checked (human writer, can read PRs), then `gh secret set` on stdin; a token in the command arguments is refused | `--merge-token <value>` (lands in the conversation and its history); creating the PAT by API (GitHub has none) | user (asked for an optional param), Claude (file or variable, not the value) |
+| Existing CODEOWNERS | left alone, the PR body asks the person to check it covers the paths | appending dante's lines (the last match wins, so it would drop existing owners of those paths) | Claude |
