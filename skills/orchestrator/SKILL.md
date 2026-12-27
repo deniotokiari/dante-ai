@@ -472,8 +472,9 @@ Tasks come from `<dir>tasks.md` if it exists, else `plan.md` `## Tasks`. Skip ta
   commit any status change, push if `origin` exists, open the **Draft PR** in Actions mode (Actions mode
   section), and take the next task.
 
-In `product`, run **Context refresh** after every task (not only DEVOPS), so the stack and commands the
-skeleton creates reach `project.md` before the next role. Locally, a plan with slices is walked in `T-n`
+- In `product`, after each task is done (DEV or DEVOPS) and before the next task or QA, run **Context refresh**
+  (below) and commit its result: the stack and commands the skeleton creates must reach `project.md` before the
+  next role. Skipping it leaves `project.md` saying "stack to be decided". Locally, a plan with slices is walked in `T-n`
 order, which is the slice order (`sa-tasks`), with one QA and one review at the end.
 
 When every task is ticked, go to **QA** (`release`: go to **Review**; it has no QA).
