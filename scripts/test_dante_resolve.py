@@ -59,11 +59,34 @@ def decide(name, event, is_writer=writer, pr_head=no_pr):
     return r.decide(name, event, REPO, is_writer, pr_head)
 
 
-def res(run, id="", cleanup=False, reason=None, merged=False, pr="", merge_sha=""):
-    d = {"run": run, "id": id, "cleanup": cleanup, "merged": merged, "pr": pr, "merge_sha": merge_sha}
+def res(run, id="", cleanup=False, reason=None, merged=False, pr="", merge_sha="", disarm=False):
+    d = {"run": run, "id": id, "cleanup": cleanup, "merged": merged, "pr": pr, "merge_sha": merge_sha,
+         "disarm": disarm}
     if reason is not None:
         d["reason"] = reason
     return d
+
+
+def push_event(ref="dante/7", repo=REPO, state="open", login="alice", kind="User"):
+    return {"action": "synchronize", "number": 30,
+            "pull_request": {"number": 30, "state": state, "merged": False,
+                             "head": {"ref": ref, "repo": {"full_name": repo}}},
+            "sender": sender(login, kind)}
+
+
+class Push(unittest.TestCase):
+    """A push to an open dante/<id> PR by anyone but a bot disarms auto-merge, with no run (design 5.6, SP-26)."""
+
+    def test_human_push_disarms(self):
+        self.assertEqual({k: v for k, v in decide("pull_request", push_event()).items() if k != "reason"},
+                         res(False, "7", pr="30", disarm=True))
+
+    def test_no_disarm(self):
+        for e in (push_event(login="claude[bot]", kind="Bot"), push_event(ref="feature/x"),
+                  push_event(repo="x/fork"), push_event(state="closed"), push_event(ref="dante/x")):
+            got = decide("pull_request", e)
+            self.assertFalse(got["disarm"], e)
+            self.assertFalse(got["run"], e)
 
 
 class Decide(unittest.TestCase):
@@ -236,7 +259,7 @@ class Cli(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(out.read_text().splitlines(),
-                             ["run=true", "id=12", "cleanup=false", "merged=false", "pr=", "merge_sha="])
+                             ["run=true", "id=12", "cleanup=false", "merged=false", "pr=", "merge_sha=", "disarm=false"])
 
     def test_cli_writes_merged_outputs(self):
         with tempfile.TemporaryDirectory() as d:
@@ -255,7 +278,8 @@ class Cli(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(out.read_text().splitlines(),
-                             ["run=false", "id=7", "cleanup=false", "merged=true", "pr=30", f"merge_sha={SHA}"])
+                             ["run=false", "id=7", "cleanup=false", "merged=true", "pr=30", f"merge_sha={SHA}",
+                              "disarm=false"])
 
     def test_cli_malformed_event(self):
         with tempfile.TemporaryDirectory() as d:

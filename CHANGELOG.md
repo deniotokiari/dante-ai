@@ -8,6 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Auto-merge (design step 7), off by default. With `automerge: "on"` in the caller, a dante PR that passed QA
+  and review, after a writer's plan approval, with low risk by both the fixed rules (paths, terms, links,
+  weakened tests) and REVIEWER's new `Risk:` line, is armed to squash-merge on green required checks
+  (`scripts/automerge_gate.py`, the `gate` job). A human review, comment or the `dante:no-automerge` label
+  stops it; a push to the PR disarms it (the new `synchronize` trigger). The optional `DANTE_MERGE_TOKEN`
+  secret makes the merge start workflows. Optional: re-run `/dante:init` to get the auto-merge inputs, the
+  `synchronize` trigger and the secret line.
 - Self-improvement for dante-ai itself (design step 6): an advisory judge (`evals/judge.md`, `DANTE_EVAL_JUDGE=1`
   in `evals/run.sh`), the `weekly` workflow (every case with the judge, Mondays or by hand), and the repo-local
   `dante-audit` skill, which turns the first behavior failure into at most one improvement PR

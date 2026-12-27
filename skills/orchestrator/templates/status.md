@@ -7,6 +7,7 @@ stage: planning
 roles_done: []
 skipped: []
 pr:
+automerge: off
 qa_round: 0
 review_round: 0
 last_handled_at:

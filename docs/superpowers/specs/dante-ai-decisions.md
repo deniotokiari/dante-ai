@@ -280,3 +280,13 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Weekly | skip a scheduled run with no change to evaluated paths in 7 days | always run | Claude |
 | Foreground roles in evals | `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, as in Actions; cost and turns in the report | background roles (each step's JSON held only the last result, so costs were undercounted) | Claude |
 | Case selection by changed path | not now: most prompt PRs touch the orchestrator, which every case runs | a `covers:` list per case | Claude |
+
+**Rev 20 decisions** (step 7 spikes SP-25–SP-30 in the sandbox, made public for them, 2026-12-27):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Sandbox for step 7 | `deniotokiari/dante-sandbox` made public: rulesets need a public repo or a paid plan | a new public repo; a GitHub Pro upgrade | user |
+| Gate token | optional `DANTE_MERGE_TOKEN` (a human writer's fine-grained PAT), else `GITHUB_TOKEN` with the "no post-merge workflows" warning (`SP-25`) | PAT required; `GITHUB_TOKEN` only | user |
+| Pushes after arming | also disarm on `pull_request: synchronize` from anyone but dante (`SP-26`: the new head merges) | disarm only at the start of dante runs (a human push without a comment would merge unreviewed) | Claude |
+| Merge queue | refuse when the base has a `merge_queue` rule (`SP-30` not testable on a user-owned repo) | arm into the queue without knowing what `--match-head-commit` guarantees there | Claude |
+| Rule 5 source | `rules/branches` (`SP-28`), 403 refuses | branch protection API (rulesets are what the backstops ask for) | Claude |

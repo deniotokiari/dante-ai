@@ -19,10 +19,30 @@ on:
         description: Claude Code --max-turns for one run.
         type: number
         default: 150
+      # Auto-merge (design 5.12, step 7): off unless the caller sets `automerge: on`.
+      automerge:
+        description: "`on` lets the gate arm auto-merge on low-risk dante PRs; anything else is off."
+        type: string
+        default: "off"
+      automerge_pipelines:
+        description: Pipelines that may auto-merge (comma-separated; `release` never does).
+        type: string
+        default: quick-fix,feature,product,chore
+      automerge_deny:
+        description: Extra high-risk path globs (comma-separated), added to the built-in list.
+        type: string
+        default: ""
+      automerge_risk_terms:
+        description: Extra high-risk terms (comma-separated), added to the built-in list.
+        type: string
+        default: ""
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: false
       ANTHROPIC_API_KEY:
+        required: false
+      DANTE_MERGE_TOKEN:
+        description: Optional fine-grained PAT of a human writer; the gate arms with it so the merge starts workflows.
         required: false
 
 env:
@@ -44,6 +64,7 @@ jobs:
       merged: ${{ steps.resolve.outputs.merged }}
       pr: ${{ steps.resolve.outputs.pr }}
       merge_sha: ${{ steps.resolve.outputs.merge_sha }}
+      disarm: ${{ steps.resolve.outputs.disarm }}
     steps:
       - name: Caller version
         env:
@@ -128,6 +149,13 @@ jobs:
           # Read-only: gh_ops.py and redact.py are allow-listed by path, so the session can't rewrite them.
           chmod -R a-w "$d"
 
+      # Before Claude (design 5.6): auto-merge stays armed across pushes (SP-26), so a run that may push fixes
+      # starts disarmed; the gate job re-arms only if every rule still holds.
+      - name: Disarm auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I "$RUNNER_TEMP/dante-plugin/scripts/automerge_gate.py" disarm --repo "$GITHUB_REPOSITORY" --issue "$DANTE_ID"
+
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -202,6 +230,69 @@ jobs:
           path: ${{ steps.claude.outputs.execution_file }}
           retention-days: 7
           if-no-files-found: warn
+
+  # The auto-merge gate (design 5.12): plain shell, its own fresh plugin checkout, no target code; it reads the
+  # PR, its artifacts and its diff through `gh api` and arms `--auto --squash --match-head-commit` or refuses.
+  gate:
+    needs: [resolve, run]
+    if: needs.run.result == 'success' && inputs.automerge == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: dante-${{ needs.resolve.outputs.id }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # a GITHUB_TOKEN merge needs it
+      pull-requests: write
+    steps:
+      - name: Fetch the dante plugin at the pinned commit
+        env:
+          REPO: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          d="$RUNNER_TEMP/dante-plugin"
+          git init -q "$d"
+          git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git -C "$d" checkout -q FETCH_HEAD
+
+      # DANTE_MERGE_TOKEN (a human writer's PAT) makes the merge start workflows; GITHUB_TOKEN's does not (SP-25).
+      - name: Gate
+        env:
+          GH_TOKEN: ${{ secrets.DANTE_MERGE_TOKEN || github.token }}
+          TOKEN_KIND: ${{ secrets.DANTE_MERGE_TOKEN != '' && 'pat' || 'github' }}
+          ID: ${{ needs.resolve.outputs.id }}
+          PIPELINES: ${{ inputs.automerge_pipelines }}
+          DENY: ${{ inputs.automerge_deny }}
+          TERMS: ${{ inputs.automerge_risk_terms }}
+        run: >-
+          python3 -I "$RUNNER_TEMP/dante-plugin/scripts/automerge_gate.py" arm --repo "$GITHUB_REPOSITORY"
+          --issue "$ID" --pipelines "$PIPELINES" --deny "$DENY" --terms "$TERMS" --token-kind "$TOKEN_KIND"
+
+  # A push to an open dante/<id> PR by anyone but dante (design 5.6, SP-26): disarm only; no Claude, no run.
+  push-disarm:
+    needs: resolve
+    if: needs.resolve.outputs.disarm == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Fetch the dante plugin at the pinned commit
+        env:
+          REPO: ${{ job.workflow_repository }}
+          SHA: ${{ job.workflow_sha }}
+        run: |
+          d="$RUNNER_TEMP/dante-plugin"
+          git init -q "$d"
+          git -C "$d" fetch -q --depth 1 "https://github.com/$REPO" "$SHA"
+          git -C "$d" checkout -q FETCH_HEAD
+
+      - name: Disarm auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ needs.resolve.outputs.id }}
+        run: python3 -I "$RUNNER_TEMP/dante-plugin/scripts/automerge_gate.py" disarm --repo "$GITHUB_REPOSITORY" --issue "$ID" --why "a push after arming; the next dante run checks again"
 
   # After a merged dante PR (design 5.6): tag and release v<version> when the run folder holds release-notes.md.
   # Plain shell, GITHUB_TOKEN; files are read through `gh api` at the merge commit, so no target code runs.

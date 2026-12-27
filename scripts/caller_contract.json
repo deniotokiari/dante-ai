@@ -13,6 +13,22 @@
     "max_turns": {
       "type": "number",
       "required": false
+    },
+    "automerge": {
+      "type": "string",
+      "required": false
+    },
+    "automerge_pipelines": {
+      "type": "string",
+      "required": false
+    },
+    "automerge_deny": {
+      "type": "string",
+      "required": false
+    },
+    "automerge_risk_terms": {
+      "type": "string",
+      "required": false
     }
   },
   "secrets": {
@@ -20,6 +36,9 @@
       "required": false
     },
     "ANTHROPIC_API_KEY": {
+      "required": false
+    },
+    "DANTE_MERGE_TOKEN": {
       "required": false
     }
   }
