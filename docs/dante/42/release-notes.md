@@ -4,7 +4,7 @@ version: 0.4.0
 
 ## Summary
 
-Adds an opt-in Stitch visual pass for UI/UX, saves the issue body's images in Actions, and makes the orchestrator re-ask a role once when its reply has no result block.
+Adds an opt-in Stitch visual pass for UI/UX, saves the issue body's images in Actions, and makes the orchestrator re-ask a role once when its reply has no result block. Also fixes auto-merge failing when the required checks had already passed before the gate ran.
 
 ## Changes
 
@@ -16,6 +16,7 @@ Adds an opt-in Stitch visual pass for UI/UX, saves the issue body's images in Ac
 
 ### Fixed
 
+- Auto-merge: when the required checks had already passed before the gate ran, GitHub refused `--auto` ("clean status") and the gate failed; it now merges at once, bound to the same head.
 - A role reply without its `dante-result` block no longer stops the run at once: the orchestrator asks the role once to report on the work it left.
 
 ### Changed
