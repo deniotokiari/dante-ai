@@ -5,11 +5,10 @@ SA, DEV, DEVOPS, QA, REVIEWER), locally and in GitHub Actions. It takes an intak
 issue), picks the smallest pipeline that fits, stops for your approval of the plan, and drives the change to a
 QA-verified branch.
 
-**Status:** v0.3.0. Built: the `quick-fix`, `feature`, `release`, `chore` and `product` pipelines with the roles
-PO, BA, UI/UX, SA, DEV, DEVOPS, QA and REVIEWER, locally and in GitHub Actions, and `/dante:init`. New in v0.3.0:
-the `chore` pipeline (`ci`, `deps`, `audit`), the `product` pipeline and plan splitting into child runs,
-self-improvement (eval judge, `weekly` run, `dante-audit`), and opt-in auto-merge (`/dante:init --automerge`;
-off by default). See [the design](docs/superpowers/specs/dante-ai-design.md), §7. Changes:
+**Status:** v0.4.0. Built: the `quick-fix`, `feature`, `release`, `chore` and `product` pipelines with the roles
+PO, BA, UI/UX, SA, DEV, DEVOPS, QA and REVIEWER, locally and in GitHub Actions, and `/dante:init`. New in v0.4.0:
+the Stitch visual pass for UI/UX (`stitch: on` and `STITCH_API_KEY`; `/dante:init --stitch`; off by default),
+the issue body's images saved in Actions, and a one-time re-ask when a role's reply has no result block. See [the design](docs/superpowers/specs/dante-ai-design.md), §7. Changes:
 [CHANGELOG](CHANGELOG.md).
 
 ## Install
