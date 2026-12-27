@@ -1496,7 +1496,12 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
    `scripts/evals_judge.py`, the judge step in `evals/run.sh`, `.github/workflows/weekly.yml`,
    `.claude/skills/dante-audit/` (`SKILL.md`, `scripts/audit_pr.py`) (rev 18).
    **Done when:** a weekly run produces a report and, for a failing case, one improvement PR whose
-   before/after numbers come from `evals.yml`.
+   before/after numbers come from `evals.yml`. **Met 2026-12-27:** weekly run 52001713006 wrote the report
+   with the judge (12 PASS, audit skipped); `/dante-audit`, invoked by hand on PR #28's `evals.yml` report
+   (`product` FAIL: `project refreshed`), classed it as behavior and opened PR #30 through `audit_pr.py`
+   (one orchestrator rule made a Walk-tasks step); its `evals.yml` run passed `project refreshed` and 11 of
+   12 cases. `product` then stopped on a DEV reply with no `dante-result` block, a separate failure left
+   for the next audit. The `claude-code-action` path of the `audit` job has not yet run on a real failure.
 7. **Auto-merge:** disarm step + gate job, `automerge_gate.py` + its test (incl. risk cases: each category
    by path, by term, by `Risk: high`, by a missing `Risk:` line), inputs, `dante:no-automerge`, REVIEWER's
    `Risk:` line. Spike first: `SP-25`–`SP-31`.
