@@ -6,7 +6,7 @@ updated: 2026-12-27
 
 # dante-ai — Design
 
-Status: active, rev 18 · Date: 2026-12-26 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 20 · Date: 2026-12-27 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -872,12 +872,20 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
 
 - **Disarm step** `[post-v0: step 7]` (shell, before Claude, whenever `<id>` has an open `dante/<id>` PR): `automerge_gate.py disarm` →
   `gh pr merge <n> --disable-auto`. Auto-merge stays armed across pushes by writers, so without this a fix
-  push could merge without re-review. The gate re-arms only if every rule still holds.
+  push could merge without re-review (`SP-26`: the new head merges on green checks). The gate re-arms only if
+  every rule still holds. Rev 20: the caller also listens to `pull_request: synchronize`; a push to an open
+  `dante/<id>` PR by anyone but dante's own identity runs a shell-only `disarm` job (no Claude, no run), so a
+  human push without a comment can't merge unreviewed. dante's own pushes are skipped: they come before the
+  gate job arms, and a late disarm job would race it.
 - **Gate job** `[post-v0: step 7]` (shell, no Claude, `needs: run`, only when `run` succeeded and a `dante/<id>` PR is open): its
   own fresh checkout of the pinned dante-ai commit, then `python3 -I <checkout>/scripts/automerge_gate.py arm`
   (5.12). It never checks out or runs target code and trusts no file from the `run` job's runner: it reads
-  the PR, artifacts and diff through `gh api`. Its token: `SP-25` (fallback `GITHUB_TOKEN` with
-  `pull-requests: write`).
+  the PR, artifacts and diff through `gh api`. Its token (rev 20, `SP-25`): the caller's optional
+  `DANTE_MERGE_TOKEN` secret (a fine-grained PAT of a human writer: `pull-requests` and `contents` write on
+  that repo), so the merge is that person's and starts the project's push workflows as usual; without it,
+  `GITHUB_TOKEN` with `pull-requests: write`, whose merge starts **no** workflows (no CI or deploy on the
+  default branch, no `merged` or `release-tag` job). On that fallback the gate's armed comment and
+  `/dante:init` say so.
 - **Action inputs** (step 3(a), spike `SP-12`): `prompt: "/dante:run #<id>"`, `claude_args: --plugin-dir
   $RUNNER_TEMP/dante-plugin --max-turns <max_turns>`, `claude_code_oauth_token` / `anthropic_api_key` from the
   passed secrets; the plugin is fetched with `git fetch --depth 1 <workflow_repository> <workflow_sha>`
@@ -1201,7 +1209,7 @@ the `automerge*` inputs and `dante:no-automerge` are step 7.
   `automerge_pipelines` (default `quick-fix,feature,product,chore`; `release` is never allowed),
   `automerge_deny` (extra high-risk path globs) and `automerge_risk_terms` (extra high-risk terms), both
   appended to the built-in lists and empty by default. Merge method is always squash; there is no size cap
-  (user decisions).
+  (user decisions). Secret (rev 20, user decision): optional `DANTE_MERGE_TOKEN` (5.6 Gate job).
 - **Never in dante-ai** (user decision, rev 4): the gate refuses every PR in a repo whose
   `.claude-plugin/plugin.json` on the default branch names `dante`, whatever the inputs say. dante-ai's own caller sets no
   `automerge*` inputs.
@@ -1247,8 +1255,11 @@ the `automerge*` inputs and `dante:no-automerge` are step 7.
      counts.
   4. **Low risk:** the fixed rules find nothing and `review.md` says `Risk: low`.
   5. **CI will be enforced:** the base branch has ≥1 required status check and the repo allows auto-merge.
-     Otherwise refuse, so nothing merges without green checks. With a merge queue, arming adds the PR to the
-     queue (`SP-30`: what `--match-head-commit` guarantees there).
+     Otherwise refuse, so nothing merges without green checks (`SP-27`: with no rules, `--auto` merges at
+     once). Read with `GET rules/branches/<base>` (`SP-28`, `contents: read`): a `required_status_checks`
+     rule with ≥1 context. A 403 there (rulesets need a public repo or a paid plan) refuses. Rev 20: a
+     `merge_queue` rule on the base refuses too (`SP-30` could not be tested: user-owned repos have no merge
+     queue), so a project with a queue merges by hand.
   6. **No veto, no human review yet:** no `dante:no-automerge` label whose latest add by a writer isn't
      followed by a removal by a writer (label events API); no non-approve review from a writer; and no PR
      conversation comment from a writer other than a `/dante` command (this makes `disarmed: human-review`
@@ -1258,7 +1269,8 @@ the `automerge*` inputs and `dante:no-automerge` are step 7.
   `refused: high-risk (auth: src/session.ts; reviewer: payment)`), recorded in `status.md` by the next run, and
   comments one line. Native auto-merge then waits for required checks (and any required approvals, which only
   a human can give).
-- **Backstops** (`/dante:init` prints them; dante never changes repo settings): a ruleset on the default branch
+- **Backstops** (`/dante:init` prints them; dante never changes repo settings; rulesets need a public repo or a
+  paid plan): a ruleset on the default branch
   with required status checks (the project's CI) and "Require review from Code Owners", plus CODEOWNERS
   covering `.github/**` and the automation files above. **What this does not guarantee** (rev 5): the model
   holds a token that can merge, so the gate stops honest mistakes, not a steered model. The ruleset blocks a
@@ -1547,12 +1559,12 @@ scratch run.
 | SP-24 | The canary target can pin a release PR's head SHA | 5.11 Canary | — | 5 | yes (2026-12-25): the sandbox caller pinned to dante-ai PR #14's head `72c282e` before its merge ran the whole release (sandbox #29, #30) |
 | SP-40 | Auto mode in Actions allows a `deps` bump (`pip install -U …`, `npm install <pkg>@<v>`) and an audit tool (`pip-audit`, `npm audit`) | 5.2 DEVOPS Chores | `deps` and `audit` locally only; Actions declines them with "run it locally" | 5(b) | partly (2026-12-25, sandbox #44, #46, caller pinned to PR #24's head): `pip list --outdated` (exit 0) and the `deps` bump of a pin file ran in Actions; `pip-audit` is not on the runner, so the audit reported "not checked". An audit tool's run under auto mode is still unchecked (A18) |
 | SP-39 | A caller that grants no `actions: write` still runs every job of a `dante-run.yml` whose `release-tag` job asks for it (or every run fails at startup) | 5.6 Permissions, 5.11 Optional caller additions | leave the publish dispatch out; the notes list the command | 5(a) | no (2026-12-25, sandbox run 51765786543): `startup_failure`, no job ran → fallback taken; a release never adds a job permission the caller doesn't grant (5.6) |
-| SP-25 | A token for the separate gate job can `gh pr merge --auto --match-head-commit` | 5.6 Gate job | `GITHUB_TOKEN` with `pull-requests: write` (its merge push then doesn't trigger push workflows) | 7 | |
-| SP-26 | `--match-head-commit` holds at merge time, not only when arming; who the merge actor is | 5.12 | none in design: re-plan the gate | 7 | |
-| SP-27 | `gh pr merge --auto` on a branch with no requirements | 5.12 rule 5 | rule 5 already refuses | 7 | |
-| SP-28 | The `rules/branches` API works with read access | 5.12 rule 5 | not decided: choose at the spike | 7 | |
-| SP-29 | Rulesets with 0 approvals + required Code Owner review behave as 5.12 Backstops say | 5.12 Backstops | not decided: choose at the spike | 7 | |
-| SP-30 | `--auto` and `--match-head-commit` under a merge queue | 5.12 rule 5 | not decided: choose at the spike | 7 | |
+| SP-25 | A token for the separate gate job can `gh pr merge --auto --match-head-commit` | 5.6 Gate job | `GITHUB_TOKEN` with `pull-requests: write` (its merge push then doesn't trigger push workflows) | 7 | yes (2026-12-27, sandbox #61): `GITHUB_TOKEN` with `pull-requests: write` in its own job armed `--auto --squash --match-head-commit`; merged by `app/github-actions`. That merge starts **no** workflows (no `pull_request: closed`, no `push` run; a user-armed merge, #60, did), so rev 20 adds the optional `DANTE_MERGE_TOKEN` secret |
+| SP-26 | `--match-head-commit` holds at merge time, not only when arming; who the merge actor is | 5.12 | none in design: re-plan the gate | 7 | no (2026-12-27, sandbox #60): `--match-head-commit` binds only when arming; a writer's push after arming stayed armed and the new head merged on green checks. The merger is the identity that armed. So the disarm step is required (rev 20 adds `synchronize`) |
+| SP-27 | `gh pr merge --auto` on a branch with no requirements | 5.12 rule 5 | rule 5 already refuses | 7 | merges at once (2026-12-27, sandbox #59): with no rules on the base, `gh pr merge --auto` merged immediately without waiting for CI; rule 5 stays |
+| SP-28 | The `rules/branches` API works with read access | 5.12 rule 5 | not decided: choose at the spike | 7 | yes (2026-12-27, sandbox #61): `GET rules/branches/<b>` works with `contents: read` and returns the required check contexts and the `pull_request` rule parameters. Rulesets need a public repo or a paid plan: a free private repo answers 403, and the gate refuses there (rule 5) |
+| SP-29 | Rulesets with 0 approvals + required Code Owner review behave as 5.12 Backstops say | 5.12 Backstops | not decided: choose at the spike | 7 | partly (2026-12-27, sandbox #63, #64): with 0 approvals and Code Owner review required, a PR on an owned path merged when its author was the only code owner. A PR by another identity (dante's) on an owned path: the step 7 sandbox check |
+| SP-30 | `--auto` and `--match-head-commit` under a merge queue | 5.12 rule 5 | not decided: choose at the spike | 7 | not testable (2026-12-27): a user-owned repo can't create a `merge_queue` rule (422); rev 20: the gate refuses when the base has one |
 | SP-31 | A ruleset bypass limited to one merge identity the model never holds | 5.12 Backstops (later) | the gap stays, as stated | later | |
 | SP-32 | Stitch: tool names, generation auth with an API key (reported flaky in 2026), PNG download, conditional `--mcp-config` in the action, image links in issue comments | 5.2 UI/UX visual pass | the pass stays off | 8 | |
 | SP-33 | Own app: manifest flow with a localhost redirect, OIDC token minting for org apps | 5.8 Own GitHub App | the Claude GitHub App stays | 9 | |
