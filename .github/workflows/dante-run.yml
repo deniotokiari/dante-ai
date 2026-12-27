@@ -227,6 +227,29 @@ jobs:
             "Bash(python3 -I ${{ runner.temp }}/dante-plugin/skills/uiux-design/scripts/stitch_fetch.py:*)",
             "mcp__stitch"]}}
 
+      # The action can end "successfully" without a session: Anthropic's token exchange refuses a run whose
+      # workflow file differs from the default branch's. A PR event runs on the PR's merge commit, which keeps the
+      # old `dante.yml` after the pin moves on the default branch (a Dependabot bump, sandbox #82). Comment events
+      # run on the default branch, so a comment always works; the events cursor did not move, so nothing is lost.
+      - name: Report a skipped session
+        if: success() && steps.claude.outputs.execution_file == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          f="$RUNNER_TEMP/dante-post-skipped.md"
+          {
+            printf 'dante did not run for this event: Claude Code Action skipped the session (see the run log).\n\n'
+            printf "The usual cause: this PR's merge commit has a \`.github/workflows/dante.yml\` that differs from the default "
+            printf "branch's, after dante's pin moved there. Nothing is lost: comment on this PR (any text, e.g. \`retry\`) and "
+            printf 'dante handles this event with the next run. Updating the branch from the default branch also fixes '
+            printf 'later PR events.\n\nRun: %s\n\n<!-- dante:skipped:%s -->\n' "$URL" "$DANTE_ID"
+          } > "$f"
+          echo "::warning::the dante session was skipped by claude-code-action (workflow validation)"
+          n="${PR:-$DANTE_ID}"
+          jq -Rs '{body: .}' "$f" | gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$n/comments" --input - >/dev/null
+
       # The action revokes its own token when its step ends (spike SP-4), so this step posts with
       # GITHUB_TOKEN, as github-actions[bot].
       - name: Report a stopped run
