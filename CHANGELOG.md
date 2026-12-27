@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+### Upgrade notes
+
+- Optional: re-run `/dante:init` to get the auto-merge inputs, the `synchronize` trigger and the
+  `DANTE_MERGE_TOKEN` secret line in `.github/workflows/dante.yml`, and the child-run wording in the `CLAUDE.md`
+  block. No `caller_version` bump: without it everything works as before and auto-merge stays off.
+
+### Rollback
+
+- Revert the Dependabot PR that bumped the pin, or re-run `/dante:init --sha <previous commit>`.
+
 ### Added
 
 - Auto-merge (design step 7), off by default. With `automerge: "on"` in the caller, a dante PR that passed QA
