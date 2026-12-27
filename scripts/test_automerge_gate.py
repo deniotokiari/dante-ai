@@ -276,6 +276,7 @@ class Commands(unittest.TestCase):
         body = [s for a, s in gh.calls if a[:1] == ["api"] and "-X" in a and s][-1]
         self.assertIn("armed", json.loads(body)["body"])
         self.assertIn("no workflows", json.loads(body)["body"])
+        self.assertIn("`merged` job", json.loads(body)["body"])  # sandbox #66 stayed open (SP-25)
 
     def test_refusal_never_merges(self):
         gh = FakeGh(files=[f("package.json")])

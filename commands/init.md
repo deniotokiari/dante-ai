@@ -178,8 +178,8 @@ The PR body says:
   - Backstops: "Require review from Code Owners" in that ruleset, and CODEOWNERS covering `.github/**`,
     `**/CODEOWNERS`, `.claude/**`, `**/CLAUDE.md` and dante's setup files.
   - Optional secret `DANTE_MERGE_TOKEN`: a fine-grained PAT of a human writer (`pull-requests` and `contents`
-    write on this repo). Without it, auto-merged PRs start **no** workflows (no CI or deploy on the default
-    branch after the merge).
+    write on this repo). Without it, auto-merged PRs start **no** workflows: no CI or deploy on the default
+    branch after the merge, and dante's `merged` job doesn't run, so the issue stays open with its labels.
   - What this does not guarantee: dante's model holds a token that can merge, so the gate stops honest
     mistakes, not a steered model. Where the default branch requires no approving review, a steered model
     could merge a green PR itself, auto-merge on or off.

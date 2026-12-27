@@ -418,8 +418,9 @@ def arm(run_gh, repo, issue, pipelines=DEFAULT_PIPELINES, deny="", terms="", tok
         run_gh(["pr", "merge", str(pr), "--repo", repo, "--auto", "--squash", "--match-head-commit", head])
         text = f"auto-merge: armed at `{head[:7]}`; it squash-merges when the required checks pass."
         if token_kind != "pat":
-            text += (" It merges with `GITHUB_TOKEN`, so no workflows run after the merge (no CI or deploy on the"
-                     " default branch); a `DANTE_MERGE_TOKEN` secret changes that (design 5.6).")
+            text += (" It merges with `GITHUB_TOKEN`, so no workflows run after the merge: no CI or deploy on the"
+                     " default branch, and dante's `merged` job does not post \"done\" or close the issue. A"
+                     " `DANTE_MERGE_TOKEN` secret changes that (design 5.6).")
         _comment(run_gh, repo, pr, issue, text)
         return "armed"
     reason = verdict[1]

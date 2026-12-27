@@ -1525,6 +1525,13 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
    **Done when:** `test_automerge_gate.py` passes in `ci.yml`; in the sandbox, a low-risk PR merges on green
    checks, and a high-risk one, a vetoed one and one with a human review comment are each refused with the
    right `refused:` line.
+   **Done** (#32; sandbox #65–#71, rev 20). The gate armed sandbox PR #71 (low-risk, #66), which merged on a
+   green `test` under a ruleset with a required check and Code Owner review; it refused #70 (`high-risk
+   (secrets: README.md (secret))`), #69 with the veto label (`veto: dante:no-automerge`) and, after the label
+   came off, #69 again on a writer's PR comment (`human review`). A human push to `dante/68` ran only
+   `push-disarm`. With `GITHUB_TOKEN` as the merge identity, #71's merge started no workflows, so the
+   `merged` job never closed #66 (SP-25); the gate comment and `/dante:init` say so. SP-29's dante-authored
+   case stays open: rule 4 refuses every code-owned path the backstop covers, so the gate never arms one.
 8. **Stitch visual pass** (optional). Spike first: `SP-32`.
    **Done when:** with `stitch: on`, a UI case writes `design/*.png` + `design/stitch.md`; with it off, or
    with a failing key, the same case passes text-only with a `skipped[]` entry.
