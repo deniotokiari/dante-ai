@@ -278,6 +278,34 @@ class Commands(unittest.TestCase):
         self.assertIn("no workflows", json.loads(body)["body"])
         self.assertIn("`merged` job", json.loads(body)["body"])  # sandbox #66 stayed open (SP-25)
 
+    def test_clean_status_merges_now_bound_to_the_head(self):
+        gh = FakeGh()
+        real = gh.__call__
+
+        def call(args, stdin=None):
+            if args[:2] == ["pr", "merge"] and "--auto" in args:
+                gh.calls.append((args, stdin))
+                raise RuntimeError("gh pr merge 7: GraphQL: Pull request Pull request is in clean status "
+                                   "(enablePullRequestAutoMerge)")
+            return real(args, stdin)
+        out = g.arm(call, REPO, ID, pipelines="feature", deny="", terms="", token_kind="github")
+        self.assertEqual(out, "merged")
+        self.assertEqual(gh.merged()[-1], ["pr", "merge", str(PR), "--repo", REPO, "--squash",
+                                           "--match-head-commit", HEAD])
+        body = [s for a, s in gh.calls if a[:1] == ["api"] and "-X" in a and s][-1]
+        self.assertIn("merged at", json.loads(body)["body"])
+
+    def test_other_merge_errors_still_fail(self):
+        gh = FakeGh()
+        real = gh.__call__
+
+        def call(args, stdin=None):
+            if args[:2] == ["pr", "merge"]:
+                raise RuntimeError("gh pr merge 7: GraphQL: Base branch was modified")
+            return real(args, stdin)
+        with self.assertRaises(RuntimeError):
+            g.arm(call, REPO, ID, pipelines="feature", deny="", terms="", token_kind="github")
+
     def test_refusal_never_merges(self):
         gh = FakeGh(files=[f("package.json")])
         out = g.arm(gh, REPO, ID, pipelines="feature", deny="", terms="", token_kind="pat")
