@@ -298,3 +298,10 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Who sets up auto-merge | `/dante:init --automerge` sets "Allow auto-merge", a ruleset (required check + Code Owner review, only what's missing) and CODEOWNERS, locally with the person's `gh` login after their yes; the "dante never changes settings" rule keeps holding for every run in Actions | print the steps only (rev 20: several manual settings pages); let a dante run in Actions set them (its token would set its own backstops) | user (asked for minimum manual steps), Claude (local only) |
 | Merge token input | `--merge-token-file` / `--merge-token-env`, read only by `dante_init.py merge-token`, checked (human writer, can read PRs), then `gh secret set` on stdin; a token in the command arguments is refused | `--merge-token <value>` (lands in the conversation and its history); creating the PAT by API (GitHub has none) | user (asked for an optional param), Claude (file or variable, not the value) |
 | Existing CODEOWNERS | left alone, the PR body asks the person to check it covers the paths | appending dante's lines (the last match wins, so it would drop existing owners of those paths) | Claude |
+
+**Rev 22 decisions** (eval outcomes and missing role results, 2026-12-27):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Usage limit in evals | `LIMIT` outcome, the remaining cases `SKIPPED`, exit 4; the workflows warn (weekly run 52011331947 went red on the account's 5-hour limit) | keep it an `ERROR` that fails the run (reads as a dante failure); retry after the reset inside the job (holds a runner for hours) | user (keep within the usage limits), Claude |
+| Role reply without `dante-result` | the orchestrator re-dispatches the role once to report on the work it left, without redoing it; a second miss is `failed` (PR #30's `product` run stopped at T-5 with the work committed and passing) | stop at once (a long task's final message can drop the block); infer the result from commits and ticks (the orchestrator would grade DEV's work itself) | Claude |
