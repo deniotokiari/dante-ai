@@ -380,6 +380,31 @@ class Close(unittest.TestCase):
         self.assertEqual(out.getvalue().strip(), "closed")
 
 
+class AutomergeState(unittest.TestCase):
+    """The gate's last word on the PR, for status.md `automerge:` (design 5.5, 5.12)."""
+
+    def gh(self, comments, perm="write"):
+        return FakeGh({("GET", f"repos/{R}/pulls?head=o:dante/5"): [{"number": 9, "state": "open",
+                                                                       "head": {"ref": "dante/5"}}],
+                       ("GET", f"repos/{R}/issues/9/comments"): comments,
+                       ("GET", f"repos/{R}/collaborators/"): {"permission": perm}})
+
+    def c(self, login, text):
+        return {"user": {"login": login}, "body": f"{text}\n\n<!-- dante:automerge:5 -->"}
+
+    def test_last_gate_comment(self):
+        gh = self.gh([self.c("github-actions[bot]", "auto-merge: refused: human review"),
+                      self.c("github-actions[bot]", "auto-merge: armed at `abc1234`; it squash-merges …")])
+        self.assertEqual(g.automerge_state(gh, R, 5), "armed")
+        gh = self.gh([self.c("alice", "auto-merge: refused: high-risk (auth: a.py)")])
+        self.assertEqual(g.automerge_state(gh, R, 5), "refused: high-risk (auth: a.py)")
+
+    def test_off_without_a_trusted_gate_comment(self):
+        self.assertEqual(g.automerge_state(self.gh([]), R, 5), "off")
+        self.assertEqual(g.automerge_state(self.gh([self.c("mallory", "auto-merge: armed")], perm="read"), R, 5), "off")
+        self.assertEqual(g.automerge_state(FakeGh({("GET", f"repos/{R}/pulls?head=o:dante/5"): []}), R, 5), "off")
+
+
 class Merged(unittest.TestCase):
     def routes(self, comments, labels=("dante", "dante:in-review")):
         return {("GET", f"repos/{R}/issues/5/labels"): [{"name": n} for n in labels],

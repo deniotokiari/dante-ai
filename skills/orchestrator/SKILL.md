@@ -96,6 +96,10 @@ branch, and `origin` always exists.
   - `closed` → end the run without any write, the final label rewrite included (a reopen and a new branch
     come in a later dante version).
   - `open` or `none` → continue.
+- **Auto-merge record** (design 5.12): when the PR is `open`, run `gh-collab` `automerge-state` and, at this
+  run's first `status.md` write, set `automerge:` to what it prints (`off`, `armed`, `refused: …`,
+  `disarmed: …`). The workflow disarmed auto-merge before this session and its gate job re-checks after it:
+  never arm, disarm or merge a PR yourself.
 - **New run** (no `status.md` on `dante/<n>`):
   - The intake is the issue's title and body (`read-issue <n>`), then the text after `/dante` from a `/dante`
     command, then every other writer event's body, in order. Redact it as Step 1.5 says.

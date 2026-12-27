@@ -1,6 +1,7 @@
 Verdict: PASS | FAIL
 Round: <n>
 Head: <sha>
+Risk: low | high
 
 ## Checklist
 

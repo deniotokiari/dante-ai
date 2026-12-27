@@ -136,7 +136,7 @@ commands/
   init.md                # /dante:init — install or upgrade dante in the current repo (local only)
 scripts/
   automerge_gate.py      # deterministic auto-merge gate (5.12); python3 stdlib + gh; run from the pinned dante-ai checkout
-  test_automerge_gate.sh # table test of the gate on canned gh output
+  test_automerge_gate.py # table test of the gate on canned gh output (Python unittest, like the other scripts)
   check_repo.py          # dante-ai's own deterministic checks (5.9): manifests, frontmatter, version vs tag and pin/CHANGELOG, caller template and contract
   caller_contract.json   # the caller contract of the current caller_version (5.11 Contract checks)
   dante_resolve.py       # the resolve job (5.6): sender trust, event filters, <id>; writes run/id/cleanup/merged outputs
@@ -1087,7 +1087,7 @@ permission. It still can't approve its own PRs and doesn't enable `@dante` menti
   `python3 -I scripts/check_repo.py` (`plugin.json` and `marketplace.json` parse and agree on name; every
   skill and agent has valid frontmatter, and every `skills:` name exists; on a tag, `plugin.json` version =
   tag and the marketplace pin = tag), `actionlint` (pinned binary, CI only) on `.github/workflows/*` and
-  `templates/workflows/*`, `scripts/test_automerge_gate.sh` (canned `gh` output and diffs → arm/refuse, incl.
+  `templates/workflows/*`, `scripts/test_automerge_gate.py` (canned `gh` output and diffs → arm/refuse, incl.
   every risk category; from build step 7), the unit tests of `check_repo.py` and `redact.py`, and the docs
   checker test plus `check_docs.py --informational STALE` (a stale doc is a prompt for judgment, not a
   failure; the doc rule still applies and REVIEWER checks it). No Claude, no
@@ -1309,7 +1309,7 @@ the PR except where noted; roles read only their own `<id>` (and the parent's, 5
 | `tasks.md` | SA (`sa-tasks`); DEV ticks | orchestrator, DEV, DEVOPS, QA, REVIEWER | one line per `T-n` (5.2 SA); optional `Slices` | DEV edits only the ticks |
 | `plan.md` | orchestrator | human (posted), DEV, QA, REVIEWER | pipeline + reason, skipped, `AC-n`, Must vs deferred, assumptions, open defaults, tasks, links, slices | re-posted on each plan update |
 | `qa-report.md` | QA | orchestrator, DEV, REVIEWER, gate | line 1 `Verdict: PASS \| FAIL \| BLOCKED`, `Round:`, `Head:`, `AC-n` table, `QA-n` | overwritten each round |
-| `review.md` | REVIEWER | orchestrator, DEV, gate | line 1 `Verdict: PASS \| FAIL`, `Round:`, `Head:`, `Risk:` + `Risk-reasons:` `[post-v0: step 7]` (absent until then), checklist, `R-n` | overwritten each round |
+| `review.md` | REVIEWER | orchestrator, DEV, gate | line 1 `Verdict: PASS \| FAIL`, `Round:`, `Head:`, `Risk: low \| high` `[post-v0: step 7]` (the reasons for `high` are an `R-n` finding; rev 20 dropped `Risk-reasons:`), checklist, `R-n` | overwritten each round |
 | `ci/<path>` | DEVOPS (Actions) | human, who moves it into `.github/` | the proposed file as is | until moved |
 | `release-notes.md` `[post-v0: step 5(a)]` | DEVOPS (`devops-release`) | release tag job (at the merge commit) | front-matter `version:` (SemVer, no `v`), optional `publish_workflow:` (file name); body = the GitHub Release text with `### Upgrade notes` and `### Rollback` | merged with the release PR |
 | `health.md` `[post-v0: step 5(b)]` | DEVOPS (audit mode) | orchestrator (posts its summary) | summary line, checks table (command, exit code, result), findings `F-n` (severity, evidence, suggested issue title) | on `dante/<id>`, never merged (5.3 Chore pipeline) |
@@ -1344,7 +1344,9 @@ themselves and follow the project's convention.
 **Comments** (5.6): the `/dante [text]` and `/dante approve` verbs (line 1 only); closed options `retry`,
 `re-plan`, `stop`, `more`; everything else, including `/dante fix ci` from the ready comment, is free text.
 Hidden marker `<!-- dante:<kind>:<id> -->` as the last line of dante's own comments, `kind` in
-`plan|questions|status|stopped|cleanup|merged`. It counts only on a comment by a `SELF_LOGINS` login
+`plan|questions|status|stopped|cleanup|merged`, plus `automerge` `[post-v0: step 7]` (the gate's one PR comment,
+by `github-actions[bot]` or the `DANTE_MERGE_TOKEN` writer: `auto-merge: armed …`, `refused: <rule>` or
+`disarmed: <why>`). It counts only on a comment by a `SELF_LOGINS` login
 (`claude[bot]`, `github-actions[bot]`; one definition, in `scripts/dante_events.py`, with `PLAN_LOGINS` =
 `claude[bot]` for the plan comment). Cursor format: 5.5. Events file: `{cursor, plan_updated_at, events: [{kind,
 id, created_at, author, body, writer, command}]}`; a `review` event also has `state`, a `review_comment` event
@@ -1354,7 +1356,10 @@ id, created_at, author, body, writer, command}]}`; a `review` event also has `st
 `[post-v0: step 5(b)]` (`--issue`; closes it as completed, a no-op when closed; a `chore` audit's end),
 `split` `[post-v0: step 5(c)]` (`--issue`, `--slices-file`: JSON `[{id, title, body, depends_on}]`; creates the
 missing children, links them, prints `{S-n: number}`) and `links` (`--issue`; prints `{parent, blocked_by:
-[{number, state}]}`, from the API, else from dante's body marker and "Blocked by" line).
+[{number, state}]}`, from the API, else from dante's body marker and "Blocked by" line), `automerge-state`
+`[post-v0: step 7]` (`--issue`; prints `off`, `armed`, `refused: …` or `disarmed: …` from the gate's comment).
+`scripts/automerge_gate.py` `[post-v0: step 7]`: `arm` (`--issue`, `--pipelines`, `--deny`, `--terms`,
+`--token-kind pat|github`) and `disarm` (`--issue`, `--why`).
 `reply` answers one event once: `--issue`, `--event-id`, and the marker `<!-- dante:reply:<issue>:<event id> -->`.
 
 **Slash commands** (5.1): `/dante:run`, `/dante:approve`, `/dante:init` (`--app` `[post-v0: step 9]`).
@@ -1517,7 +1522,7 @@ Spike questions are in 7.2 (`SP-n`); the rest of this doc cites them by ID.
 7. **Auto-merge:** disarm step + gate job, `automerge_gate.py` + its test (incl. risk cases: each category
    by path, by term, by `Risk: high`, by a missing `Risk:` line), inputs, `dante:no-automerge`, REVIEWER's
    `Risk:` line. Spike first: `SP-25`–`SP-31`.
-   **Done when:** `test_automerge_gate.sh` passes in `ci.yml`; in the sandbox, a low-risk PR merges on green
+   **Done when:** `test_automerge_gate.py` passes in `ci.yml`; in the sandbox, a low-risk PR merges on green
    checks, and a high-risk one, a vetoed one and one with a human review comment are each refused with the
    right `refused:` line.
 8. **Stitch visual pass** (optional). Spike first: `SP-32`.

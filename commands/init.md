@@ -169,6 +169,20 @@ The PR body says:
 - **Privacy:** intake text, replies and screenshots that dante works from are committed with each of its PRs
   and stay in the repository's history.
 - **Upgrade notes** applied, in upgrade mode.
+- **Auto-merge** (design 5.12): off. To turn it on, a person who can merge workflow changes uncomments
+  `automerge: "on"` in `.github/workflows/dante.yml`. Then a low-risk dante PR that passed QA and review, after
+  a writer's plan approval, merges on green required checks; anything high-risk, vetoed (label
+  `dante:no-automerge`) or reviewed by a human waits. It needs, and dante never sets these up:
+  - "Allow auto-merge" in the repo settings, and a ruleset on the default branch with at least one required
+    status check (the project's CI). Without them the gate refuses. Rulesets need a public repo or a paid plan.
+  - Backstops: "Require review from Code Owners" in that ruleset, and CODEOWNERS covering `.github/**`,
+    `**/CODEOWNERS`, `.claude/**`, `**/CLAUDE.md` and dante's setup files.
+  - Optional secret `DANTE_MERGE_TOKEN`: a fine-grained PAT of a human writer (`pull-requests` and `contents`
+    write on this repo). Without it, auto-merged PRs start **no** workflows (no CI or deploy on the default
+    branch after the merge).
+  - What this does not guarantee: dante's model holds a token that can merge, so the gate stops honest
+    mistakes, not a steered model. Where the default branch requires no approving review, a steered model
+    could merge a green PR itself, auto-merge on or off.
 - "Merge this PR to install dante. Then label an issue `dante`."
 
 ## 11. Report

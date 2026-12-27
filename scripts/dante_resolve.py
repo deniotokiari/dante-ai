@@ -28,9 +28,9 @@ def is_command(body):
     return first == "/dante" or (first.startswith("/dante") and first[6:7].isspace())
 
 
-def _result(run, id="", cleanup=False, reason="", merged=False, pr="", merge_sha=""):
+def _result(run, id="", cleanup=False, reason="", merged=False, pr="", merge_sha="", disarm=False):
     return {"run": run, "id": id, "cleanup": cleanup, "merged": merged, "pr": pr, "merge_sha": merge_sha,
-            "reason": reason}
+            "disarm": disarm, "reason": reason}
 
 
 def _writer(is_writer, login):
@@ -113,6 +113,15 @@ def decide(event_name, event, repo, is_writer, pr_head):
     if event_name == "pull_request":
         # Only a merged dante PR: the release-tag and merged jobs (design 5.6). A closed unmerged PR does nothing (A8).
         pr = event.get("pull_request") or {}
+        if event.get("action") == "synchronize":
+            # A push after auto-merge was armed would merge unreviewed (SP-26): disarm, no run. Bots were left
+            # out above, so dante's own pushes (before its gate job arms) never race the gate.
+            head = pr.get("head") or {}
+            id_, why = _from_head(head.get("ref"), (head.get("repo") or {}).get("full_name"),
+                                  pr.get("state"), pr.get("merged"), repo)
+            if not id_:
+                return _result(False, reason=why)
+            return _result(False, id_, reason="push to a dante PR", pr=str(int(pr.get("number"))), disarm=True)
         if event.get("action") != "closed" or not pr.get("merged"):
             return _result(False, reason="not a merged PR")
         head = pr.get("head") or {}
@@ -167,7 +176,8 @@ def main():
     res = decide(name, event, repo, lambda login: gh_is_writer(repo, login), lambda n: gh_pr_head(repo, n))
     lines = [f"run={'true' if res['run'] else 'false'}", f"id={res['id']}",
              f"cleanup={'true' if res['cleanup'] else 'false'}",
-             f"merged={'true' if res['merged'] else 'false'}", f"pr={res['pr']}", f"merge_sha={res['merge_sha']}"]
+             f"merged={'true' if res['merged'] else 'false'}", f"pr={res['pr']}", f"merge_sha={res['merge_sha']}",
+             f"disarm={'true' if res['disarm'] else 'false'}"]
     out = os.environ.get("GITHUB_OUTPUT")
     if out:
         with open(out, "a", encoding="utf-8") as f:

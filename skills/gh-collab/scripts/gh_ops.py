@@ -292,6 +292,36 @@ def pr_state(run_gh, repo, issue):
     return _pr_state(prs[0]), int(prs[0]["number"])
 
 
+AUTOMERGE_RE = re.compile(r"^auto-merge: (armed|refused: .+|disarmed: .+?)(?: at `[0-9a-f]+`.*)?$")
+
+
+def automerge_state(run_gh, repo, issue):
+    """The auto-merge gate's last word on the open dante/<issue> PR, for status.md `automerge:` (design 5.5,
+    5.12): `armed`, `refused: <rule>`, `disarmed: <why>`, or `off` (no gate comment by dante or a writer)."""
+    _, prs = _run_prs(run_gh, repo, issue)
+    found = [p for p in prs if _pr_state(p) == "open"]
+    if not found:
+        return "off"
+    mark = f"<!-- dante:automerge:{int(issue)} -->"
+    last = "off"
+    for c in _get_list(run_gh, f"repos/{repo}/issues/{int(found[0]['number'])}/comments?per_page=100"):
+        body = (c.get("body") or "").rstrip()
+        if not body.endswith(mark):
+            continue
+        login = (c.get("user") or {}).get("login", "")
+        if login not in SELF_LOGINS:
+            try:
+                perm = json.loads(run_gh(["api", f"repos/{repo}/collaborators/{login}/permission"]))
+            except (RuntimeError, ValueError):
+                continue
+            if perm.get("permission") not in ("admin", "maintain", "write"):
+                continue
+        m = AUTOMERGE_RE.match(body.splitlines()[0])
+        if m:
+            last = m.group(1)
+    return last
+
+
 def pr_open(run_gh, repo, issue, base, title, text):
     """The open PR for head dante/<issue>: update its body, or create it as a draft. Never a second PR: once a PR
     for the branch was merged or closed, refuse."""
@@ -455,7 +485,7 @@ def main(argv=None, run_gh=None, run_git=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state", "review-post",
-                 "reply", "resolve-threads", "push", "merged", "close", "split", "links"):
+                 "reply", "resolve-threads", "push", "merged", "close", "split", "links", "automerge-state"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
         if name in ("pr-ready", "review-post", "reply", "resolve-threads", "merged"):
@@ -535,6 +565,8 @@ def main(argv=None, run_gh=None, run_git=None):
             print(resolve_threads(gh, a.repo, a.pr, a.issue, keep_head=a.keep_head))
         elif a.cmd == "push":
             push(run_git or _real_git, a.issue)
+        elif a.cmd == "automerge-state":
+            print(automerge_state(run_gh, a.repo, a.issue))
         elif a.cmd == "pr-state":
             state, number = pr_state(gh, a.repo, a.issue)
             print(state, number if number is not None else "-")

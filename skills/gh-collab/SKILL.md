@@ -54,6 +54,9 @@ copy failure becomes an open question, never a stop. Local chat images: ask the 
     confirms, as `api_parent`); blockers from the API and dante's "Blocked by" line (`unknown` when unreadable).
   - `close` closes the issue as completed (only at a `chore` audit's end); prints `closed`, or `exists` when it
     already was.
+  - `automerge-state` prints the auto-merge gate's last word on the open `dante/<issue>` PR (design 5.12):
+    `armed`, `refused: <rule>`, `disarmed: <why>`, or `off`. Read-only; only a gate comment by dante or a writer
+    counts. It never arms or disarms: the workflow's gate does.
   - `pr-state` prints `<none|open|merged|closed> <number or ->` for the newest PR from this repository's own
     branch `dante/<n>` (fork PRs never count).
   - `pr-open --base <default> --title-file <file> --body-file <file>` creates the **draft** PR for
