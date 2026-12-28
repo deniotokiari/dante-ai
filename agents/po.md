@@ -2,7 +2,7 @@
 name: po
 description: dante PO role. Turns a dante run's intake into a clear problem, goals and scope (intake.md). Use only when the dante orchestrator dispatches it inside a dante run.
 tools: Read, Glob, Grep, Write, Edit
-model: inherit
+model: haiku
 skills: po-intake
 ---
 

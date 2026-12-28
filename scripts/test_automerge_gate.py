@@ -134,7 +134,7 @@ class FakeGh:
             f"repos/{REPO}/issues/{ID}/comments": [plan_comment(), approve()],
             f"repos/{REPO}/rules/branches/main": [{"type": "required_status_checks", "parameters": {
                 "required_status_checks": [{"context": "test"}]}}],
-            f"repos/{REPO}/contents/CLAUDE.md?ref=main": contents(f"artifacts_dir: {DIR}\n"),
+            f"repos/{REPO}/contents/CLAUDE.md?ref=main": contents(f"artifacts_dir: elsewhere\n<!-- dante:begin -->\nartifacts_dir: {DIR}\n<!-- dante:end -->\n"),
             f"repos/{REPO}/contents/.claude-plugin/plugin.json?ref=main": None,
             f"repos/{REPO}/contents/{DIR}/{ID}/status.md?ref={HEAD}": contents(status),
             f"repos/{REPO}/contents/{DIR}/{ID}/qa-report.md?ref={HEAD}": contents(qa),
@@ -206,6 +206,28 @@ class Rules(unittest.TestCase):
 
     def test_pipeline_not_in_the_list(self):
         self.assertEqual(evaluate(FakeGh(pipeline="chore"), pipelines="feature")[0], "refuse")
+
+    def commits(self, qa_at, review_at, *files):
+        """A PR whose commit i changes files[i]; the last one is the head."""
+        shas = [f"{i:x}" * 40 for i in range(1, len(files))] + [HEAD]
+        over = {f"repos/{REPO}/commits/{s}": {"files": [{"filename": n} for n in fs]} for s, fs in zip(shas, files)}
+        return FakeGh(qa=f"Verdict: PASS\nHead: {shas[qa_at]}\n", review=f"Verdict: PASS\nHead: {shas[review_at]}\nRisk: low\n",
+                      **over, **{f"repos/{REPO}/pulls/{PR}/commits": [{"sha": s} for s in shas]})
+
+    def test_rule2_code_between_qa_and_review(self):
+        rep, rev = f"{DIR}/{ID}/qa-report.md", f"{DIR}/{ID}/review.md"
+        self.assertEqual(evaluate(self.commits(0, 1, ["src/a.py"], ["src/a.py"], [rev]))[0], "refuse")
+        # QA's own commit: the report with its acceptance tests, but never code or tests without the report.
+        self.assertEqual(evaluate(self.commits(0, 1, ["src/a.py"], [rep, "tests/test_a.py"], [rev]))[0], "arm")
+        self.assertEqual(evaluate(self.commits(0, 1, ["src/a.py"], [rep, "src/a.py"], [rev]))[0], "refuse")
+        self.assertEqual(evaluate(self.commits(0, 1, ["src/a.py"], ["tests/test_a.py"], [rev]))[0], "refuse")
+        # QA's commit after the review is not covered by the review.
+        self.assertEqual(evaluate(self.commits(0, 0, ["src/a.py"], [rep, "tests/test_a.py"], [rev]))[0], "refuse")
+
+    def test_rule2_commit_list_cut_short(self):
+        verdict = evaluate(FakeGh(**{f"repos/{REPO}/pulls/{PR}/commits": [{"sha": QA_HEAD}]}))
+        self.assertEqual(verdict[0], "refuse")
+        self.assertIn("too many commits", verdict[1])
 
     def test_rule2_verdicts(self):
         for why, over in (("qa fail", {"qa": f"Verdict: FAIL\nHead: {QA_HEAD}\n"}),

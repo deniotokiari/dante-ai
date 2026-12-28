@@ -50,6 +50,14 @@ class CheckRepoTest(unittest.TestCase):
     def test_valid_repo_has_no_findings(self):
         self.assertEqual(check(make_repo({}), None), [])
 
+    def test_skill_references(self):
+        skill = "---\nname: x\ndescription: d\n---\n| file | when |\n|---|---|\n| `a.md` | always |\n"
+        ok = {"skills/x/SKILL.md": skill, "skills/x/references/a.md": "run <plugin>/x.py\n"}
+        self.assertEqual(check(make_repo(ok), None), [])
+        for bad in ({"skills/x/references/b.md": "x\n"}, {"skills/x/SKILL.md": skill + "| `gone.md` | never |\n"},
+                    {"skills/x/references/a.md": "run ${CLAUDE_PLUGIN_ROOT}/x.py\n"}):
+            self.assertEqual(kinds(check(make_repo({**ok, **bad}), None)), ["SKILL_REFERENCE"], bad)
+
     def test_bad_json(self):
         f = check(make_repo({".claude-plugin/plugin.json": "{"}), None)
         self.assertIn(("BAD_JSON", ".claude-plugin/plugin.json"), [(k, p) for k, p, _ in f])

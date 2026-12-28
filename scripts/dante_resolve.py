@@ -17,6 +17,7 @@ import sys
 WRITER_ROLES = {"admin", "maintain", "write"}
 LOGIN_RE = re.compile(r"^[A-Za-z0-9_-]+(\[bot\])?$")  # `_`: Enterprise Managed User logins
 HEAD_RE = re.compile(r"^dante/([0-9]+)(-r[0-9]+)?$")
+DANTE_LOGIN = "claude[bot]"  # who dante pushes as (the Claude GitHub App)
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -44,6 +45,8 @@ def _from_head(ref, head_repo, state, merged, repo):
     m = HEAD_RE.match(ref or "")
     if not m:
         return None, "head is not dante/<n>"
+    if m.group(2):  # the events step and gh_ops work on dante/<n> only: a run would act on another branch
+        return None, "re-run branches (dante/<n>-r<k>) start no run"
     if head_repo != repo:
         return None, "head is not in this repo"
     if state != "open" or merged:
@@ -53,7 +56,11 @@ def _from_head(ref, head_repo, state, merged, repo):
 
 def decide(event_name, event, repo, is_writer, pr_head):
     snd = event.get("sender") or {}
-    if snd.get("type") == "Bot" or str(snd.get("login", "")).endswith("[bot]"):
+    # Any push but dante's own can change what an armed auto-merge would merge, a bot's too (design 5.6, SP-26).
+    push = event_name == "pull_request" and event.get("action") == "synchronize"
+    if push and snd.get("login") == DANTE_LOGIN:
+        return _result(False, reason="dante's own push")
+    if not push and (snd.get("type") == "Bot" or str(snd.get("login", "")).endswith("[bot]")):
         return _result(False, reason="bot sender")
 
     def needs_writer(res):
@@ -113,9 +120,9 @@ def decide(event_name, event, repo, is_writer, pr_head):
     if event_name == "pull_request":
         # Only a merged dante PR: the release-tag and merged jobs (design 5.6). A closed unmerged PR does nothing (A8).
         pr = event.get("pull_request") or {}
-        if event.get("action") == "synchronize":
-            # A push after auto-merge was armed would merge unreviewed (SP-26): disarm, no run. Bots were left
-            # out above, so dante's own pushes (before its gate job arms) never race the gate.
+        if push:
+            # A push after auto-merge was armed would merge unreviewed (SP-26): disarm, no run. dante's own pushes
+            # were left out above: they come before its gate job arms, and a late disarm would race it.
             head = pr.get("head") or {}
             id_, why = _from_head(head.get("ref"), (head.get("repo") or {}).get("full_name"),
                                   pr.get("state"), pr.get("merged"), repo)

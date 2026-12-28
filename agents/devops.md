@@ -2,7 +2,7 @@
 name: devops
 description: dante DEVOPS role. Prepares a release (version bump, CHANGELOG, release-notes.md) in a dante run's release pipeline, and does chores (CI and quality checks, dependency upgrades, health audits) in its chore pipeline. Use only when the dante orchestrator dispatches it inside a dante run.
 tools: Read, Edit, Write, Glob, Grep, Bash
-model: inherit
+model: sonnet
 skills: devops-release, devops-ci
 ---
 

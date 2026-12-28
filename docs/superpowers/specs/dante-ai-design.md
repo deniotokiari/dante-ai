@@ -1,12 +1,12 @@
 ---
 status: active
 owner_area: [.claude-plugin/, skills/, agents/, commands/, templates/, evals/, scripts/, .github/, .claude/skills/dante-audit/]
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # dante-ai — Design
 
-Status: active, rev 21 · Date: 2026-12-27 · Source: brainstorming session, three design reviews · Decision
+Status: active, rev 23 · Date: 2026-12-28 · Source: brainstorming session, three design reviews · Decision
 log: [`dante-ai-decisions.md`](dante-ai-decisions.md) · Closed to review-driven changes for v0 (§8).
 
 ## 1. Intent
@@ -222,10 +222,13 @@ docs/
   CLAUDE.md dante block states the same rule for non-dante sessions.
 - **Frozen intake.** The first pass copies the issue body into `intake.md`; later edits to the issue body are
   ignored unless a writer comments asking to re-read it. Hidden text (HTML comments, zero-width or bidi
-  characters) is stripped from the intake and noted in `plan.md`. `plan.md` says whether the issue author
+  characters) is stripped from the intake (an unclosed `<!--` hides text on GitHub only where it starts a line, so
+  only there is the rest cut) and noted in `plan.md`. `plan.md` says whether the issue author
   has write access.
-- **Secrets and privacy.** Before any intake text, reply or attachment name is committed, `gh-collab` runs
-  `redact.py` (deterministic patterns for common tokens and private keys); each redaction is replaced by
+- **Secrets and privacy.** Before any intake text, reply or attachment name is committed, `redact.py`
+  (deterministic patterns for common tokens and private keys) runs on it: inside `gh_ops.py intake` and
+  `dante_events.py` for issues and events (rev 23: the model never reads the raw text), and as a command for
+  local text intakes and replies; each redaction is replaced by
   `[redacted: <kind>]` and noted in `plan.md`. Intake text and screenshots are merged with the PR and stay in
   the repo's history: the README and `/dante:init` say so.
 - **Best practices** are part of each role's skill as a checklist walked before handing off. Only
@@ -241,7 +244,7 @@ docs/
 | Skill | Purpose |
 |---|---|
 | `project-context` | On the first run of an issue, the orchestrator writes `docs/dante/<id>/project.md` (≤150 lines, fixed sections): stack; layout; commands (install/test/lint/build/run, each marked `verified`/`from-CI`/`guessed`); conventions (CLAUDE.md wins); existing CI + setup steps; domain glossary; UI components/tokens (if UI); gaps. Empty repo → "stack to be decided by SA". Later runs of the issue reuse it. All roles read it instead of re-scanning. |
-| `gh-collab` | All GitHub I/O via `gh`. Reads the trigger from `$GITHUB_EVENT_NAME`/`$GITHUB_EVENT_PATH`; saves intake images to `docs/dante/<id>/attachments/` (on download failure → open question; in Actions `gh_ops.py attachments` downloads the GitHub-hosted images of the issue body through the signed links in its `body_html`, never an external image, `SP-7`); marks non-writer text untrusted; puts a hidden `<!-- dante:<kind>:<id> -->` marker on each comment and updates its own comments in place (except question batches); posts summaries + links, never full artifacts; never starts a comment line with `/dante` (quotes commands mid-sentence in backticks, so its own comments can't look like commands). Every comment links the Actions run (`$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`). Question batches and plan comments @mention the writer who started the run (labeler or `/dante` commenter); when the issue author is not a writer, the comment says a writer must answer. Resolves its own review threads once the fix is pushed. Runs its own `scripts/redact.py` on intake text and replies before they are written. Creates any missing `dante*` label before writing one (idempotent). Mode by `GITHUB_ACTIONS=true`; locally the same operations become chat output. Roles use only its read operation. |
+| `gh-collab` | All GitHub I/O via `gh`. Reads the trigger from `$GITHUB_EVENT_NAME`/`$GITHUB_EVENT_PATH`; saves intake images to `docs/dante/<id>/attachments/` (on download failure → open question; in Actions `gh_ops.py attachments` downloads the GitHub-hosted images of the issue body through the signed links in its `body_html`, never an external image, `SP-7`); marks non-writer text untrusted; puts a hidden `<!-- dante:<kind>:<id> -->` marker on each comment and updates its own comments in place (except question batches); posts summaries + links, never full artifacts; never starts a comment line with `/dante` (quotes commands mid-sentence in backticks, so its own comments can't look like commands). Every comment links the Actions run (`$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID`). Question batches and plan comments @mention the writer who started the run (labeler or `/dante` commenter); when the issue author is not a writer, the comment says a writer must answer. Resolves its own review threads once the fix is pushed. Reads an issue only through `gh_ops.py intake`, already redacted and with writers marked; runs its own `scripts/redact.py` on local text intakes and replies. Creates any missing `dante*` label before writing one (idempotent). Mode by `GITHUB_ACTIONS=true`; locally the same operations become chat output. Roles use only its read operation (`intake`). |
 
 #### Orchestrator
 
@@ -250,7 +253,7 @@ when to stop for a human.
 
 | Skill | Purpose |
 |---|---|
-| `orchestrator` | Work out `<id>` and check out the branch (5.5) → read `status.md` → check for human commits (5.5) → apply the routing table (5.6) → classify intake and pick a pipeline, or decline it (5.3) → run `project-context` → invoke role subagents in order → relay/batch questions → write `plan.md` and run the plan gate → open the draft PR → run the fix loop (QA, REVIEWER) → keep `status.md` and labels in sync → commit and push after every role (a rejected push: fetch, merge, push again once, else stop with a message). |
+| `orchestrator` | `SKILL.md` holds what every run needs (hard rules, Step 1, resume table, role results, endings) and a table saying which `references/*.md` file to read for this run's mode, stage and pipeline (rev 23). Work out `<id>` and check out the branch (5.5) → read `status.md` → check for human commits (5.5) → apply the routing table (5.6) → classify intake and pick a pipeline, or decline it (5.3) → run `project-context` → invoke role subagents in order → relay/batch questions → write `plan.md` and run the plan gate → open the draft PR → run the fix loop (QA, REVIEWER) → keep `status.md` and labels in sync → commit and push after every role (a rejected push: fetch, merge, push again once, else stop with a message). |
 
 Best practices:
 - Smallest pipeline that safely fits; when unsure between two, pick the larger and say why.
@@ -840,7 +843,7 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   without `status.md`, or a cursor that doesn't parse, fails the run instead of replaying every event; a
   review comment is ordered by its review's `submitted_at`, since its own `created_at` is its draft time), lists every later event of the issue and its PR through `gh api`, and writes
   `$RUNNER_TEMP/dante-events.json` (outside the work tree): per event its kind, id, `created_at`, author, body
-  and a `writer` flag from the same collaborator-permission check as `resolve` (Trust). The orchestrator takes
+  (redacted, with a `redactions` list, rev 23) and a `writer` flag from the same collaborator-permission check as `resolve` (Trust). The orchestrator takes
   events only from that file, never from its own `gh` reads, and never decides who is a writer; events with
   `writer: false` reach roles only as marked untrusted context. A hidden `<!-- dante:… -->` marker counts only
   on a comment authored by dante's own identity.
@@ -861,7 +864,7 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   |---|---|---|
   | issue labeled `dante`, or `/dante [text]` (writer) | none | start: classify, plan |
   | comment (writer) | needs-input (questions) | record answers, resume the role that asked |
-  | `retry` / `re-plan` / `stop` / `more` (writer) | needs-input (a stopped run: 5.2 Results, or `max_runs_per_issue`) | re-run the step / re-open the plan gate / end, PR stays draft / raise the run cap and resume |
+  | `retry` / `re-plan` / `stop` / `more` (writer) | needs-input (a stopped run: 5.2 Results, or `max_runs_per_issue`) | re-run the step / re-open the plan gate / end, PR stays draft / raise the run cap by its own size and resume (rev 23: the events step reads `more` as `command: more-runs` when it answers the `capped` comment) |
   | comment (writer) | planning / building, run stopped (timeout, turns, error) | classify: resume → first unfinished role or task; change request → feedback (plan gate re-opens if material); question → reply only |
   | comment (writer) | building (no run stopped) | same classification as above |
   | bare `/dante approve` (writer), newer than the latest plan update | awaiting-approval | build (unless later feedback in the same batch cancels it) |
@@ -874,7 +877,7 @@ issue labeled `dante` or `/dante <text>` ──▶ orchestrator: classify, pick 
   `gh pr merge <n> --disable-auto`. Auto-merge stays armed across pushes by writers, so without this a fix
   push could merge without re-review (`SP-26`: the new head merges on green checks). The gate re-arms only if
   every rule still holds. Rev 20: the caller also listens to `pull_request: synchronize`; a push to an open
-  `dante/<id>` PR by anyone but dante's own identity runs a shell-only `disarm` job (no Claude, no run), so a
+  `dante/<id>` PR by anyone but dante's own identity (another bot included, rev 23) runs a shell-only `disarm` job (no Claude, no run), so a
   human push without a comment can't merge unreviewed. dante's own pushes are skipped: they come before the
   gate job arms, and a late disarm job would race it.
 - **Gate job** `[post-v0: step 7]` (shell, no Claude, `needs: run`, only when `run` succeeded and a `dante/<id>` PR is open): its
@@ -1274,8 +1277,10 @@ the `automerge*` inputs and `dante:no-automerge` are step 7.
      `docs/dante/<n>/` (so a first child PR that lands its parent's docs waits for a human); the repo is not
      dante-ai itself.
   2. **Verdicts:** `qa-report.md` and `review.md` (read at the PR head through `gh api`) say `Verdict: PASS`;
-     both `Head:` values are commits of this PR; and no commit after them touches files outside
-     `docs/dante/<id>/`.
+     both `Head:` values are commits of this PR; and no commit after the earlier of
+     them touches files outside `docs/dante/<id>/`, except QA's own commit (its report with test files only) before
+     the head REVIEWER saw. A PR whose commit list GitHub cuts (250 commits, or 300 files in one commit) is
+     refused, since the gate can't see all of it (rev 23).
   3. **Human plan approval:** a `/dante approve` on issue `<id>` from a writer (5.6 Trust), newer
      than the latest update (`updated_at`) of the plan comment; only a plan comment by dante's own identity
      counts.
@@ -1377,9 +1382,9 @@ by `github-actions[bot]` or the `DANTE_MERGE_TOKEN` writer: `auto-merge: armed �
 `disarmed: <why>`). It counts only on a comment by a `SELF_LOGINS` login
 (`claude[bot]`, `github-actions[bot]`; one definition, in `scripts/dante_events.py`, with `PLAN_LOGINS` =
 `claude[bot]` for the plan comment). Cursor format: 5.5. Events file: `{cursor, plan_updated_at, events: [{kind,
-id, created_at, author, body, writer, command}]}`; a `review` event also has `state`, a `review_comment` event
+id, created_at, author, body, writer, command}]}` plus `redactions` when something was taken out; a `review` event also has `state`, a `review_comment` event
 `path`, `line`, `review_id` and `in_reply_to` (the thread's root comment). `gh_ops.py` ops: `post`, `label`,
-`ensure-dante`, `cleanup`, `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`,
+`ensure-dante`, `cleanup`, `intake` (read-only, also local), `pr-open`, `pr-ready`, `pr-state`, `review-post`, `reply`, `resolve-threads`, `push`,
 `merged` `[post-v0: step 5(a)]` (`--issue`, `--pr`, `--note-file`: the `release-tag` job's note), `close`
 `[post-v0: step 5(b)]` (`--issue`; closes it as completed, a no-op when closed; a `chore` audit's end),
 `split` `[post-v0: step 5(c)]` (`--issue`, `--slices-file`: JSON `[{id, title, body, depends_on}]`; creates the
@@ -1412,7 +1417,8 @@ branch): the old-run-folders rule, `artifacts_dir:`, `prompt_paths:`, `stitch:` 
 - Default `timeout-minutes` / `--max-turns` values: `timeout_minutes: 55` (under the App token's 1-hour
   life, `SP-10`), `max_turns: 150`. Measured in Actions: a plan-only `quick-fix` run took 13 turns and 53 s; a
   full `feature` build (DEV ×3, QA, REVIEWER) took 21 main-session turns, 2.3 min and $0.42 (`SP-21`).
-- The default `model:` per role subagent (a cheaper model where evals show no loss).
+- The default `model:` per role subagent (rev 23): PO `haiku`; BA, UI/UX and DEVOPS `sonnet`; SA, DEV, QA and
+  REVIEWER `inherit`, so the model the human chose decides on code and verdicts.
 - `redact.py`'s pattern list (common provider token prefixes, private key blocks, `key=value` secrets).
 - The orchestrator's decline heuristics and the wording of the comment classification (resume / change /
   question).
@@ -1654,7 +1660,7 @@ From the 2026-12-20 review (IDs from that review; `E-n` came up while restructur
 | F3 | live check a2 (a non-writer comment) has never run: no second account; covered by unit tests only | when a second account exists |
 | F4 | resolving a dante-started thread has not been seen in a live run (dante opens threads only for blocking `R-n` left at the review cap); covered by `SP-20` and unit tests | first live run that hits the review cap |
 | F5 | change vs reply-only at `in-review` is the model's judgement; a remark misread as a change costs one fix round, a change misread as a remark gets a reply only | evals for Actions mode (D1) |
-| F6 | on a PR event the action skips itself when the caller workflow in the PR's merge commit differs from the default branch's (seen right after a caller re-pin); the job stays green and nothing is posted | a check step after the action: no execution log → post "run skipped; comment to retry" |
+| F6 | on a PR event the action skips itself when the caller workflow in the PR's merge commit differs from the default branch's (seen right after a caller re-pin); the job stays green and nothing is posted | a check step after the action: no execution log → post "run skipped; comment to retry" (done: rev 22, "Skipped session" in 5.6) |
 | F8 | fixed (step 4): a review round writes a `pending` line per thread before DEV; Done (Actions) replies in any thread still `pending`; `reply` is idempotent per event, so the sweep never double-replies | — |
 | F9 | mitigated (step 4): every role agent says its hand-back message is the whole return block, never a placeholder (`check_repo.py` `AGENT_RESULT`); a placeholder still stops the run with `retry` | if seen again: the orchestrator reads the subagent's output file |
 | A13 | the local → Actions hand-off (what a local run on an issue writes to GitHub; a local approve isn't a GitHub approve) | build (step 3) |

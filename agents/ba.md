@@ -2,7 +2,7 @@
 name: ba
 description: dante BA role. Makes a dante run's intent complete and testable; sole author of acceptance criteria (requirements.md). Use only when the dante orchestrator dispatches it inside a dante run.
 tools: Read, Glob, Grep, Write, Edit
-model: inherit
+model: sonnet
 skills: ba-requirements
 ---
 

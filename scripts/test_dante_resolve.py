@@ -75,11 +75,16 @@ def push_event(ref="dante/7", repo=REPO, state="open", login="alice", kind="User
 
 
 class Push(unittest.TestCase):
-    """A push to an open dante/<id> PR by anyone but a bot disarms auto-merge, with no run (design 5.6, SP-26)."""
+    """A push to an open dante/<id> PR by anyone but dante disarms auto-merge, with no run (design 5.6, SP-26)."""
 
     def test_human_push_disarms(self):
         self.assertEqual({k: v for k, v in decide("pull_request", push_event()).items() if k != "reason"},
                          res(False, "7", pr="30", disarm=True))
+
+    def test_another_bots_push_disarms(self):
+        got = decide("pull_request", push_event(login="pre-commit-ci[bot]", kind="Bot"))
+        self.assertTrue(got["disarm"])
+        self.assertFalse(got["run"])
 
     def test_no_disarm(self):
         for e in (push_event(login="claude[bot]", kind="Bot"), push_event(ref="feature/x"),
@@ -154,7 +159,7 @@ class Decide(unittest.TestCase):
 
     def test_pr_comment_rerun_head(self):
         e = comment_event("please fix", number=30, labels=(), pr=True)
-        self.check(decide("issue_comment", e, pr_head=self.pr("dante/7-r2")), res(True, "7"))
+        self.check(decide("issue_comment", e, pr_head=self.pr("dante/7-r2")), res(False))
 
     def test_pr_local_head(self):
         e = comment_event("please fix", number=30, labels=(), pr=True)

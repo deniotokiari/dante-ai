@@ -19,7 +19,8 @@ DEVOPS, QA, REVIEWER), locally and in GitHub Actions.
 ## Layout
 - `.claude-plugin/`: `plugin.json` (name `dante`, the only place the version lives) and `marketplace.json`.
 - `commands/` (`/dante:run`, `/dante:approve`, `/dante:init`), `agents/` (role subagents), `skills/<name>/` (flat; each skill
-  keeps its own templates and scripts). The orchestrator is a skill run by the main session, never a subagent.
+  keeps its own templates and scripts; `orchestrator` keeps the text only some runs need in `references/*.md`, listed
+  in its files table, which `check_repo.py` checks). The orchestrator is a skill run by the main session, never a subagent.
 - `scripts/`: `check_repo.py` (manifests, frontmatter, version vs tag, caller template and contract, with
   `caller_contract.json`), `dante_resolve.py`
   and `dante_events.py` (the Actions `resolve` job and events step), `dante_init.py` (`/dante:init`'s
