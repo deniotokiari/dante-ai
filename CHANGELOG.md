@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format follows
 - Redaction: an unclosed `<!--` at the start of a line hid text from people but not from dante; bearer tokens and
   short passwords were missed; long runs of `<!--` took seconds.
 - A comment on a `dante/<n>-r<k>` PR started a run on `dante/<n>`; it now starts none.
+- The last planning role's files could land in the plan commit, without that role's write-limit check, and
+  `skipped` in `status.md` could be written as a multi-line list that scripts read as empty.
 - Review threads past the first 100 were never resolved, and each label write read or created every label.
 
 - A PR event that Claude Code Action skipped (its workflow file differed from the default branch's, e.g. after a
