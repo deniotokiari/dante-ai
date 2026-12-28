@@ -4,7 +4,7 @@ pipeline: release
 reason: the issue asks to cut a new release
 chore_kind:
 stage: building
-roles_done: []
+roles_done: [devops]
 skipped: [po, ba, uiux, sa, qa]
 pr:
 automerge: off
@@ -24,4 +24,5 @@ runs: ["2026-12-28 plan", "2026-12-28 build"]
 |---|---|---|---|---|---|
 
 ## Deviations
-
+- human-check: Canary (design 5.11): run `/dante:init --sha <release PR head>` in deniotokiari/dante-sandbox, then label -> plan -> `/dante approve` -> draft PR -> QA/REVIEWER -> COMMENT review -> one human review comment -> fix push; link the sandbox issue in the PR.
+- human-check: Confirm dante-run.yml adds no job permission that templates/workflows/dante.yml does not grant.

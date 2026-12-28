@@ -48,7 +48,7 @@ a shell job tags v0.5.0 at the merge commit and creates the GitHub Release (Acti
 
 ## Tasks
 
-- [ ] T-1 Release files for v0.5.0 | owner: devops | files: .claude-plugin/plugin.json, .claude-plugin/marketplace.json, CHANGELOG.md, README.md, scripts/caller_contract.json, docs/dante/48/release-notes.md | tests: none | covers: AC-1, AC-2, AC-3 | done when: the files say 0.5.0
+- [x] T-1 Release files for v0.5.0 | owner: devops | files: .claude-plugin/plugin.json, .claude-plugin/marketplace.json, CHANGELOG.md, README.md, scripts/caller_contract.json, docs/dante/48/release-notes.md | tests: none | covers: AC-1, AC-2, AC-3 | done when: the files say 0.5.0
 
 ## Redactions and hidden text
 
