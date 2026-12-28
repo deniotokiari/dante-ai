@@ -6,10 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
 ### Upgrade notes
 
 - Optional: re-run `/dante:init` to get the caller lines that disarm auto-merge on another bot's push and the
   commented `max_runs_per_issue` input. No `caller_version` bump: without them everything works as before.
+
+### Rollback
+
+- Revert the Dependabot PR that bumped the pin, or re-run `/dante:init --sha <previous commit>`.
 
 ### Added
 
@@ -36,10 +42,9 @@ All notable changes to this project are documented here. The format follows
 - A comment on a `dante/<n>-r<k>` PR started a run on `dante/<n>`; it now starts none.
 - The last planning role's files could land in the plan commit, without that role's write-limit check, and
   `skipped` in `status.md` could be written as a multi-line list that scripts read as empty.
+- When the action skips the session (a PR event whose merge commit has an older `dante.yml` than the default
+  branch), dante now comments that a PR comment runs it again, instead of ending green with no reply.
 - Review threads past the first 100 were never resolved, and each label write read or created every label.
-
-- A PR event that Claude Code Action skipped (its workflow file differed from the default branch's, e.g. after a
-  pin bump) ended green with nothing done; dante now comments on the PR that a comment runs it again.
 
 ## [0.4.0] - 2026-12-27
 
