@@ -6,7 +6,8 @@ The planning sequence of `feature` and `product` is `po`, `ba`, `uiux`, `sa`. Fo
 chore facts JSON (Step 2) and the pipeline name, so it writes the stack ADR for an empty repo and the setup
 tasks first (`sa-tasks`).
 - **UI/UX runs** only when the change adds or alters what a human directly sees or uses: GUI screens, CLI or
-  TUI commands and their output, bot or chat messages. Otherwise add `uiux: <reason>` to `skipped`.
+  TUI commands and their output, bot or chat messages. Otherwise add `uiux: <reason>` to `skipped`. `skipped` stays one flow-style line, as in the template
+  (`skipped: [uiux: <reason>, stitch: <reason>]`): never a multi-line block list, since tools read the key's first line.
 - **Stitch** `[step 8]`: give UI/UX `stitch: on` only when the CLAUDE.md dante block on the default branch has
   `stitch: on`; else `stitch: off`. When it was `on` and UI/UX's summary says `stitch skipped: <reason>`, add
   `stitch: <reason>` to `skipped` and to `plan.md` Assumptions ("design is text-only: <reason>"). When it wrote
