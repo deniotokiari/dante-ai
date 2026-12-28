@@ -19,12 +19,13 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dante_events import DEFAULT_DIR, DIR_RE, PLAN_LOGINS, SELF_LOGINS, classify, plan_updated_at  # noqa: E402
+from dante_events import PLAN_LOGINS, SELF_LOGINS, artifacts_dir, classify, plan_updated_at  # noqa: E402
 from dante_resolve import gh_is_writer, is_command  # noqa: E402
 
 VETO = "dante:no-automerge"
 DEFAULT_PIPELINES = "quick-fix,feature,product,chore"
 MAX_PAGES = 30  # the files API stops at 3000 files
+MAX_COMMIT_FILES = 300  # one page of a commit's files
 MAX_LISTED = 5
 
 # Built-in high-risk path globs by category (design 5.12, 1-7). `<root>` is the artifacts root.
@@ -233,12 +234,7 @@ def _open_pr(run_gh, repo, issue):
 
 
 def _root(run_gh, repo, default):
-    text = _file(run_gh, repo, "CLAUDE.md", default) or ""
-    m = DIR_RE.search(text)
-    root = (m.group(1) if m else DEFAULT_DIR).strip("/")
-    if not root or ".." in root.split("/"):
-        root = DEFAULT_DIR
-    return root
+    return artifacts_dir(_file(run_gh, repo, "CLAUDE.md", default))
 
 
 # --- the six rules -------------------------------------------------------------------------------------------
@@ -294,8 +290,10 @@ def evaluate(run_gh, repo, issue, pipelines=DEFAULT_PIPELINES, deny="", terms=""
             if mm and mm.group(1) != str(issue):
                 return ("refuse", f"not eligible (touches another run's folder: {p})")
 
-    # 2. Verdicts at the PR head; nothing but the run folder after them.
+    # 2. Verdicts at the PR head; nothing but the run folder after them (QA's own test commit excepted).
     commits = [c["sha"] for c in _list(run_gh, f"repos/{repo}/pulls/{pr_n}/commits")]
+    if not commits or commits[-1] != head:  # GitHub lists at most 250: the rest would go unchecked
+        return ("refuse", "verdicts (the PR's commit list does not end at its head: too many commits to check)")
     idx = []
     for name in ("qa-report.md", "review.md"):
         text = _file(run_gh, repo, f"{run_dir}/{name}", head)
@@ -309,9 +307,16 @@ def evaluate(run_gh, repo, issue, pipelines=DEFAULT_PIPELINES, deny="", terms=""
         if not at:
             return ("refuse", f"verdicts ({name} Head is not a commit of this PR)")
         idx.append(at[0])
-    for sha in commits[max(idx) + 1:]:
+    qa_at, review_at = idx
+    for i in range(min(idx) + 1, len(commits)):
+        sha = commits[i]
         changed = [x.get("filename", "") for x in (_get(run_gh, f"repos/{repo}/commits/{sha}").get("files") or [])]
+        if len(changed) >= MAX_COMMIT_FILES:
+            return ("refuse", f"verdicts (commit {sha[:7]} after the reports has too many files to check)")
         outside = [p for p in changed if not p.startswith(run_dir + "/")]
+        # QA's Head is the commit it tested; its own commit then adds the report and its acceptance tests.
+        if i <= review_at and i > qa_at and f"{run_dir}/qa-report.md" in changed and all(map(_is_test, outside)):
+            continue
         if outside:
             return ("refuse", f"verdicts (commit {sha[:7]} after the reports changes {outside[0]})")
 

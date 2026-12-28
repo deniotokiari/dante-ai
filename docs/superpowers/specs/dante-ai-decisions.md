@@ -1,7 +1,7 @@
 ---
 status: active
 owner_area: [docs/superpowers/specs/dante-ai-design.md]
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # dante-ai — Decision log
@@ -311,3 +311,18 @@ and the rows marked `builder` came up during the build and await the user's revi
 | Stitch in `/dante:init` | `--stitch` with `--stitch-key-file` / `--stitch-key-env` (like `--merge-token-*`): block line, checked secret, user-scope server with `${STITCH_API_KEY}` in the header, each after a yes and the data-goes-to-Google warning | a prompt in every init run (rev 15: Stitch is opt-in, not setup); the key as an argument (lands in the conversation); the key written into the MCP config | user (asked for setup through init), Claude |
 | Gate on an already-green PR | merge at once with `--squash --match-head-commit <head>` when `--auto` fails with "clean status" (sandbox #82: CI finished before the gate) | wait and re-arm on the next event (no event comes once CI is done); refuse (every low-risk PR with fast CI would need a human) | Claude |
 | Skipped session after a pin move | detect it (the action leaves no `execution_file`) and comment on the PR: "comment to run it again" | update the PR branch from the workflow (a `GITHUB_TOKEN` push starts no workflow, and the stale merge commit stays for this event); fail the job (a red run says less than a comment) | user (asked for the fix), Claude |
+
+**Rev 23 decisions** (implementation review: security, tokens, speed, correctness, 2026-12-28):
+
+| Topic | Decision | Rejected | Owner |
+|---|---|---|---|
+| Where redaction runs | inside the scripts that fetch the text (`gh_ops.py intake`, `dante_events.py`), so no session reads a raw issue or reply | a prompt step after reading (the raw text was already in the model's context, and it cost a Write and a Bash turn per event) | Claude |
+| Orchestrator size | a core `SKILL.md` plus `references/*.md` read by mode, stage and pipeline (the whole skill was about a third of the input tokens of 72 measured runs) | one file (every turn pays for text the run can't use); a skill per pipeline (the shared rules would be copied) | Claude |
+| Role models | PO `haiku`; BA, UI/UX, DEVOPS `sonnet`; SA, DEV, QA, REVIEWER `inherit` | all `inherit` (planning roles pay the session model's price); cheaper models for code and verdicts (the auto-merge gate relies on them) | Claude |
+| Commits between the QA and review heads | the gate checks them; only QA's own commit (report plus test files) passes | trust any commit before the review head (code QA never ran on could auto-merge); rerun QA after every review | Claude |
+| Long PRs | refuse auto-merge when GitHub's commit or file list may be cut (250 commits, 300 files) | judge the visible part (hides commits); page further (the API stops there) | Claude |
+| Other bots' pushes | disarm auto-merge, like a human's | skip every bot (a formatter or dependency bot's push would merge unreviewed) | Claude |
+| `max_runs_per_issue` | counted from `runs` in `status.md` by the events step, before Claude starts; asks once, and a writer's `more` adds another cap's worth | a check in the orchestrator prompt (spends a session to say it may not run) | Claude |
+| `-r<n>` branches | no run starts from them until re-runs are built (A8); the merged path still accepts them | route them to `dante/<n>` (the run would act on another PR) | Claude |
+| DEVOPS and DEV skills by mode | not split | load them on demand (saves 1–2k tokens but costs one more turn of about 10k) | Claude |
+| Blob-less checkout | not used | `filter: blob:none` (the events step runs `git show` with no stored credentials, so a private repo could fail to fetch the blob; no measured need) | Claude |

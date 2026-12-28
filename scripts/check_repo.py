@@ -104,6 +104,23 @@ def check(root, tag):
         if fm.get("name") and fm["name"] != p.parent.name:
             out.append(("NAME_NOT_DIR", rel, f"name '{fm['name']}' != dir '{p.parent.name}'"))
 
+    # A skill split into references/*.md: every file is named in SKILL.md, every named file exists, and none uses
+    # ${CLAUDE_PLUGIN_ROOT}, which Claude Code expands only in SKILL.md itself.
+    for p in sorted(root.glob("skills/*/SKILL.md")):
+        folder = p.parent / "references"
+        have = {f.name for f in folder.glob("*.md")} if folder.is_dir() else set()
+        if not have:
+            continue
+        rel = p.relative_to(root).as_posix()
+        named = set(re.findall(r"(?m)^\| `([a-z-]+\.md)` \|", p.read_text(errors="replace")))
+        for f in sorted(have ^ named):
+            out.append(("SKILL_REFERENCE", rel, f"'{f}' " + ("is not in the files table" if f in have
+                                                            else "is in the files table but not in references/")))
+        for f in sorted(have):
+            if "${CLAUDE_PLUGIN_ROOT}/" in (folder / f).read_text(errors="replace"):
+                out.append(("SKILL_REFERENCE", f"{folder.relative_to(root).as_posix()}/{f}",
+                            "uses ${CLAUDE_PLUGIN_ROOT}/, which is expanded only in SKILL.md: write <plugin>/"))
+
     for p in sorted(root.glob("agents/*.md")):
         rel = p.relative_to(root).as_posix()
         fm = front(rel)

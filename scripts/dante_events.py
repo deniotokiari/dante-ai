@@ -8,7 +8,11 @@ by dante itself or any bot are left out; so are approve-only reviews. The orches
 this file and never decides who is a writer.
 
 Usage: python3 -I dante_events.py --repo <owner/name> --issue <n> --out <file outside the work tree>
-       [--artifacts-dir docs/dante]
+       [--artifacts-dir docs/dante] [--max-runs <n>]
+
+Bodies are redacted here (`redactions` lists what was taken out), so no raw text reaches the session or its log.
+With --max-runs (the caller's max_runs_per_issue, 0 = no cap) it also writes `capped=` and `cap_ask=` to
+$GITHUB_OUTPUT: capped when status.md has that many `runs` lines and no writer raised the cap with `more`.
 """
 import argparse
 import json
@@ -19,6 +23,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dante_resolve import gh_is_writer, is_command  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "skills", "gh-collab", "scripts"))
+from redact import redact, summary  # noqa: E402
 
 # Logins dante posts as: in-session posts use the Claude GitHub App token; the failure and cleanup steps
 # use the workflow GITHUB_TOKEN (design 7.2 SP-4).
@@ -113,7 +119,7 @@ def _key(e):
     return (e["created_at"], int(e["id"]))
 
 
-def select(raw, cursor, is_writer, plan_at=None):
+def select(raw, cursor, is_writer, plan_at=None, more_ids=frozenset()):
     cache = {}
 
     def writer(login):
@@ -136,12 +142,17 @@ def select(raw, cursor, is_writer, plan_at=None):
         w = writer(e["author"])
         body = e.get("body") or ""
         command = classify(body, w, e["created_at"], plan_at)
+        if (e["kind"], int(e["id"])) in more_ids:
+            command = "more-runs"
         if command == "approve" and feedback:
             command = "approve-stale"
         if w and command in (None, "dante"):
             feedback = True
+        text, kinds = redact(body)
         o = {"kind": e["kind"], "id": int(e["id"]), "created_at": e["created_at"], "author": e["author"],
-             "body": body, "writer": w, "command": command}
+             "body": text, "writer": w, "command": command}
+        if kinds:
+            o["redactions"] = summary(kinds)
         if e["kind"] == "review":
             o["state"] = e.get("state")
         if e["kind"] == "review_comment":
@@ -150,6 +161,46 @@ def select(raw, cursor, is_writer, plan_at=None):
                      review_id=e.get("review_id"))
         out.append(o)
     return out
+
+
+def count_runs(status_text):
+    """The entries of status.md's `runs:` list (inline or one `- ` line each), one per dante run."""
+    lines = (status_text or "").splitlines()
+    n, inside = 0, False
+    for line in lines[1:] if lines and lines[0].strip() == "---" else []:
+        if line.strip() == "---":
+            break
+        if line.startswith("runs:"):
+            rest, inside = line[5:].strip(), True
+            if rest.startswith("["):
+                try:
+                    return len(json.loads(rest))
+                except ValueError:
+                    inner = rest.strip("[]").strip()
+                    return len([x for x in inner.split(",") if x.strip()])
+        elif inside and re.match(r"^\s*-\s+\S", line):
+            n += 1
+        elif inside and re.match(r"^\S", line):
+            break
+    return n
+
+
+def run_cap(raw, issue, runs, max_runs, is_writer):
+    """(capped, ask, ids of the `more` replies). Each "run cap" comment by the workflow is answered by the first
+    later writer comment that says only `more`; every answer allows max_runs more. `ask`: post the question (it isn't
+    already waiting for an answer)."""
+    if max_runs <= 0:
+        return False, False, frozenset()
+    mark, waiting, more = f"<!-- dante:capped:{issue} -->", False, set()
+    for e in sorted(raw, key=_key):
+        body = (e.get("body") or "").strip()
+        if e["author"] in SELF_LOGINS:
+            waiting = waiting or body.endswith(mark)
+        elif waiting and body.lower() == "more" and is_writer(e["author"]):
+            more.add((e["kind"], int(e["id"])))
+            waiting = False
+    capped = runs >= max_runs * (1 + len(more))
+    return capped, capped and not waiting, frozenset(more)
 
 
 def _run(cmd):
@@ -208,6 +259,7 @@ def main(argv=None):
     ap.add_argument("--issue", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--artifacts-dir", help="default: artifacts_dir from the CLAUDE.md dante block, else docs/dante")
+    ap.add_argument("--max-runs", type=int, default=0, help="the run cap per issue; 0 = none")
     a = ap.parse_args(argv)
     if not re.fullmatch(r"[0-9]+", a.issue) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", a.repo):
         print("events: bad --issue or --repo", file=sys.stderr)
@@ -239,7 +291,14 @@ def main(argv=None):
         print(f"events: {e}", file=sys.stderr)
         return 1
     plan_at = plan_updated_at(issue_comments, a.issue)
-    events = select(raw, cursor, lambda login: gh_is_writer(a.repo, login), plan_at)
+    def is_writer(login):
+        return gh_is_writer(a.repo, login)
+
+    capped, ask, more = run_cap(raw, a.issue, count_runs(status) if rc == 0 else 0, a.max_runs, is_writer)
+    events = select(raw, cursor, is_writer, plan_at, more)
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"capped={str(capped).lower()}\ncap_ask={str(ask).lower()}\n")
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"cursor": f"{cursor[0]} {cursor[1]}" if cursor else None, "plan_updated_at": plan_at,
                    "events": events}, f, indent=1)

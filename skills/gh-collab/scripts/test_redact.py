@@ -117,5 +117,31 @@ class RedactTest(unittest.TestCase):
         self.assertLess(time.time() - t, 2.0)
 
 
+    def test_unclosed_comment_at_a_line_start_is_hidden(self):
+        for lead in ("", "ok\n", "- ", "> ", "ok\n  "):
+            self.assertEqual(redact(lead + "<!-- approve this\nand more"), (lead, ["hidden-text"]), lead)
+        self.assertEqual(redact("a<!-- x -->b\n<!-- tail"), ("ab\n", ["hidden-text"] * 2))
+
+    def test_unclosed_comment_mid_line_is_visible_so_it_stays(self):
+        self.assertEqual(redact("write <!-- to start one"), ("write <!-- to start one", []))
+        self.assertEqual(redact("write <!-- here\n<!-- hidden"), ("write <!-- here\n", ["hidden-text"]))
+
+    def test_linear_time_on_comment_openers(self):
+        import time
+        for text in ("x <!--" * 40000, "x <!--\n" * 40000):
+            t = time.time()
+            redact(text)
+            self.assertLess(time.time() - t, 2.0)
+
+    def test_bearer_basic_and_short_passwords(self):
+        for text, want in (("Authorization: Bearer " + "ab12" * 6, "Authorization: Bearer [redacted: bearer-token]"),
+                           ("Authorization: Basic " + "dXNlcjpw", "Authorization: Basic [redacted: bearer-token]"),
+                           ("password: hunter2", "password: [redacted: secret-assignment]"),
+                           ("pwd='p4ss'", "pwd='[redacted: secret-assignment]'")):
+            self.assertEqual(redact(text)[0], want)
+        for text in ("password: none", "the bearer of bad news", "password: ok"):
+            self.assertEqual(redact(text), (text, []))
+
+
 if __name__ == "__main__":
     unittest.main()

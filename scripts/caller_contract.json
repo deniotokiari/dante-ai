@@ -14,6 +14,10 @@
       "type": "number",
       "required": false
     },
+    "max_runs_per_issue": {
+      "type": "number",
+      "required": false
+    },
     "automerge": {
       "type": "string",
       "required": false

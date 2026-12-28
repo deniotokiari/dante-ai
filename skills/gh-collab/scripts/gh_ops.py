@@ -22,6 +22,8 @@ never on a command line. Only runs when GITHUB_ACTIONS=true.
   gh_ops.py links --repo R --issue N   (prints {"parent", "slice", "api_parent", "blocked_by": [{number, state}]})
   gh_ops.py attachments --repo R --issue N --out DIR   (downloads the issue body's GitHub-hosted images into DIR;
                     prints {"saved": [paths], "failed": [{"image": n, "reason"}]}; read-only on GitHub)
+  gh_ops.py intake --repo R --issue N [--comments]   (prints the issue as JSON, title and body redacted; read-only,
+                    also outside Actions)
 In an Actions run (DANTE_ID set) every op is pinned: --repo must be $GITHUB_REPOSITORY, --issue $DANTE_ID, and
 --pr a PR from this repository's own branch dante/$DANTE_ID.
   gh_ops.py push --repo R --issue N   (git push of dante/N, only from branch dante/N)
@@ -38,6 +40,8 @@ import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
 from dante_events import PLAN_LOGINS, SELF_LOGINS, _values  # noqa: E402
+from dante_resolve import LOGIN_RE, WRITER_ROLES  # noqa: E402
+from redact import redact, summary  # noqa: E402
 
 LABELS = {
     "dante": "5319e7",
@@ -47,7 +51,7 @@ LABELS = {
     "dante:in-review": "0e8a16",
 }
 STAGES = ("needs-input", "awaiting-approval", "building", "in-review")
-KINDS = ("plan", "questions", "status", "stopped", "cleanup", "merged", "blocked")
+KINDS = ("plan", "questions", "status", "stopped", "cleanup", "merged", "blocked", "capped")
 MAX_SLICES = 10  # split creates issues: a bound on what one plan (or text planted in it) can create
 # Only the trailer `split` writes counts: the marker is the body's last line, and "Blocked by" the line before it.
 CHILD_RE = re.compile(r"<!-- dante:child:([0-9]+):(S-[0-9]+) -->\s*\Z")
@@ -99,9 +103,12 @@ def _delete_label(run_gh, repo, issue, name):
 
 
 def _ensure_labels(run_gh, repo, names):
-    have = {lb.get("name") for lb in _get_list(run_gh, f"repos/{repo}/labels?per_page=100")}
     for n in names:
-        if n not in have:
+        try:
+            run_gh(["api", f"repos/{repo}/labels/{urllib.parse.quote(n, safe='')}"])
+        except RuntimeError as e:
+            if "HTTP 404" not in str(e):
+                raise
             _send(run_gh, "POST", f"repos/{repo}/labels", {"name": n, "color": LABELS[n]})
 
 
@@ -113,18 +120,18 @@ def label(run_gh, repo, issue, stage):
     if stage != "none" and stage not in STAGES:
         raise ValueError(f"bad stage: {stage!r}")
     want = None if stage == "none" else f"dante:{stage}"
-    _ensure_labels(run_gh, repo, list(LABELS))
     current = _issue_labels(run_gh, repo, issue)
     for n in current:
         if n in LABELS and n != "dante" and n != want:
             _delete_label(run_gh, repo, issue, n)
     if want and want not in current:
+        _ensure_labels(run_gh, repo, [want])
         _send(run_gh, "POST", f"repos/{repo}/issues/{int(issue)}/labels", {"labels": [want]})
 
 
 def ensure_dante(run_gh, repo, issue):
-    _ensure_labels(run_gh, repo, ["dante"])
     if "dante" not in _issue_labels(run_gh, repo, issue):
+        _ensure_labels(run_gh, repo, ["dante"])
         _send(run_gh, "POST", f"repos/{repo}/issues/{int(issue)}/labels", {"labels": ["dante"]})
 
 
@@ -358,8 +365,8 @@ def pr_ready(run_gh, repo, number):
 # human account could be named "claude".
 THREAD_LOGINS = frozenset({"claude"})
 
-THREADS_QUERY = ("query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) "
-                 "{ pullRequest(number: $number) { reviewThreads(first: 100) { nodes { id isResolved "
+THREADS_QUERY = ("query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) "
+                 "{ pullRequest(number: $number) { reviewThreads(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id isResolved "
                  "comments(first: 1) { nodes { body author { login __typename } } } } } } } }")
 RESOLVE_MUTATION = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
 
@@ -413,9 +420,16 @@ def resolve_threads(run_gh, repo, pr, issue, keep_head=None):
     prefix = f"<!-- dante:review:{int(issue)}:"
     keep = f"{prefix}{keep_head} -->" if keep_head else None
     owner, name = repo.split("/")
-    data = json.loads(_send(run_gh, "POST", "graphql", {"query": THREADS_QUERY,
-                                                       "variables": {"owner": owner, "name": name, "number": int(pr)}}))
-    nodes = data["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+    nodes, after = [], None
+    while True:
+        data = json.loads(_send(run_gh, "POST", "graphql", {"query": THREADS_QUERY, "variables": {
+            "owner": owner, "name": name, "number": int(pr), "after": after}}))
+        page = data["data"]["repository"]["pullRequest"]["reviewThreads"]
+        nodes += page["nodes"]
+        info = page.get("pageInfo") or {}
+        if not info.get("hasNextPage") or info.get("endCursor") in (None, after):
+            break
+        after = info["endCursor"]
     done = 0
     for t in nodes:
         first = (t.get("comments") or {}).get("nodes") or [{}]
@@ -428,6 +442,39 @@ def resolve_threads(run_gh, repo, pr, issue, keep_head=None):
         _send(run_gh, "POST", "graphql", {"query": RESOLVE_MUTATION, "variables": {"id": t["id"]}})
         done += 1
     return done
+
+
+def _writer(run_gh, repo, login):
+    if not LOGIN_RE.match(login or "") or login.endswith("[bot]"):
+        return False
+    try:
+        return json.loads(run_gh(["api", f"repos/{repo}/collaborators/{login}/permission"])).get("role_name") in WRITER_ROLES
+    except (RuntimeError, ValueError):
+        return False
+
+
+def intake(run_gh, repo, issue, comments=False):
+    """The issue with every text redacted before anything reads it (design 5.2 gh-collab). Read-only. `comments` is
+    for local runs: in Actions the events file has them."""
+    i = json.loads(run_gh(["api", f"repos/{repo}/issues/{int(issue)}"]))
+    if "pull_request" in i:
+        raise ValueError(f"#{int(issue)} is a pull request, not an issue")
+    title, k1 = redact(i.get("title") or "")
+    body, k2 = redact(i.get("body") or "")
+    login = (i.get("user") or {}).get("login", "")
+    out = {"number": int(issue), "title": title, "body": body, "redactions": summary(k1 + k2), "author": login,
+           "author_writer": _writer(run_gh, repo, login), "state": i.get("state"), "url": i.get("html_url", ""),
+           "labels": [lb.get("name") for lb in i.get("labels") or []]}
+    if comments:
+        cache, out["comments"] = {}, []
+        for c in _get_list(run_gh, f"repos/{repo}/issues/{int(issue)}/comments?per_page=100"):
+            who = (c.get("user") or {}).get("login", "")
+            if who not in cache:
+                cache[who] = _writer(run_gh, repo, who)
+            text, kinds = redact(c.get("body") or "")
+            out["comments"].append({"author": who, "writer": cache[who], "created_at": c.get("created_at"),
+                                    "body": text, "redactions": summary(kinds)})
+    return out
 
 
 def _comments_file(path):
@@ -557,7 +604,7 @@ def main(argv=None, run_gh=None, run_git=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("post", "label", "ensure-dante", "cleanup", "pr-open", "pr-ready", "pr-state", "review-post",
                  "reply", "resolve-threads", "push", "merged", "close", "split", "links", "automerge-state",
-                 "attachments"):
+                 "attachments", "intake"):
         s = sub.add_parser(name)
         s.add_argument("--repo", required=True)
         if name in ("pr-ready", "review-post", "reply", "resolve-threads", "merged"):
@@ -588,12 +635,14 @@ def main(argv=None, run_gh=None, run_git=None):
             s.add_argument("--id", required=True)
             s.add_argument("--body-file", required=True)
             s.add_argument("--update", action="store_true")
+        if name == "intake":
+            s.add_argument("--comments", action="store_true")
         if name == "attachments":
             s.add_argument("--out", required=True)
         if name == "label":
             s.add_argument("--stage", required=True, choices=("none",) + STAGES)
     a = ap.parse_args(argv)
-    if os.environ.get("GITHUB_ACTIONS") != "true":
+    if os.environ.get("GITHUB_ACTIONS") != "true" and a.cmd != "intake":  # intake only reads
         print("gh_ops: writes to GitHub only in Actions mode (GITHUB_ACTIONS=true); locally, print instead",
               file=sys.stderr)
         return 2
@@ -640,7 +689,7 @@ def main(argv=None, run_gh=None, run_git=None):
         elif a.cmd == "push":
             push(run_git or _real_git, a.issue)
         elif a.cmd == "automerge-state":
-            print(automerge_state(run_gh, a.repo, a.issue))
+            print(automerge_state(gh, a.repo, a.issue))
         elif a.cmd == "pr-state":
             state, number = pr_state(gh, a.repo, a.issue)
             print(state, number if number is not None else "-")
@@ -662,6 +711,8 @@ def main(argv=None, run_gh=None, run_git=None):
             if ".." in a.out.split(os.sep):
                 raise ValueError("bad --out")
             print(json.dumps(attachments(gh, a.repo, a.issue, a.out)))
+        elif a.cmd == "intake":
+            print(json.dumps(intake(gh, a.repo, a.issue, a.comments), ensure_ascii=False, indent=1))
         elif a.cmd == "links":
             print(json.dumps(links(gh, a.repo, a.issue)))
         elif a.cmd == "ensure-dante":

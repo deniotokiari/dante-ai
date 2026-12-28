@@ -24,8 +24,11 @@ permissions:
 jobs:
   dante:
     # Saves runner minutes only: the resolve job is the check (writer, id, PR head).
+    # Bots start nothing, except that any push but dante's own disarms auto-merge.
     if: >-
-      github.event.sender.type != 'Bot' && (
+      (github.event.sender.type != 'Bot' ||
+       (github.event_name == 'pull_request' && github.event.action == 'synchronize' &&
+        github.event.sender.login != 'claude[bot]')) && (
         (github.event_name == 'issues' && github.event.label.name == 'dante') ||
         (github.event_name == 'issue_comment' && (
           github.event.issue.pull_request ||
@@ -42,6 +45,7 @@ jobs:
     uses: deniotokiari/dante-ai/.github/workflows/dante-run.yml@__DANTE_SHA__ # __DANTE_VERSION__
     with:
       caller_version: 1
+      # max_runs_per_issue: 20   # stop and ask after this many runs on one issue (default 0: no cap)
       # Auto-merge (design 5.12), off by default. Only people who can merge workflow changes can turn it on.
       # automerge: "on"
       # automerge_pipelines: quick-fix,feature,product,chore   # release never auto-merges

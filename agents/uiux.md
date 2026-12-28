@@ -2,7 +2,7 @@
 name: uiux
 description: dante UI/UX role. Designs what a human sees and uses (screens, CLI output, bot messages) for a dante run (design.md). Use only when the dante orchestrator dispatches it inside a dante run.
 tools: Read, Glob, Grep, Write, Edit, Bash, mcp__stitch__create_project, mcp__stitch__get_project, mcp__stitch__list_screens, mcp__stitch__get_screen, mcp__stitch__generate_screen_from_text, mcp__stitch__edit_screens, mcp__stitch__list_design_systems
-model: inherit
+model: sonnet
 skills: uiux-design
 ---
 
