@@ -6,7 +6,7 @@ chore_kind:
 stage: building
 roles_done: [devops]
 skipped: [po, ba, uiux, sa, qa]
-pr:
+pr: 49
 automerge: off
 qa_round: 0
 review_round: 0
