@@ -3,13 +3,13 @@ dante_version: 0.4.0
 pipeline: release
 reason: the issue asks to cut a new release
 chore_kind:
-stage: building
-roles_done: [devops]
+stage: in-review
+roles_done: [devops, reviewer]
 skipped: [po, ba, uiux, sa, qa]
 pr: 49
 automerge: off
 qa_round: 0
-review_round: 0
+review_round: 1
 last_handled_at: 2026-12-28T21:11:16Z 8164431968
 parent:
 slice:
