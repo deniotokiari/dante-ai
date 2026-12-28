@@ -45,6 +45,3 @@ dante 0.5.0 adds a per-issue run cap and `gh_ops.py intake`, splits the orchestr
 - When the action skips the session (a PR event whose merge commit has an older `dante.yml` than the default
   branch), dante now comments that a PR comment runs it again, instead of ending green with no reply.
 - Review threads past the first 100 were never resolved, and each label write read or created every label.
-
-- A PR event that Claude Code Action skipped (its workflow file differed from the default branch's, e.g. after a
-  pin bump) ended green with nothing done; dante now comments on the PR that a comment runs it again.

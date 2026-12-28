@@ -46,9 +46,6 @@ All notable changes to this project are documented here. The format follows
   branch), dante now comments that a PR comment runs it again, instead of ending green with no reply.
 - Review threads past the first 100 were never resolved, and each label write read or created every label.
 
-- A PR event that Claude Code Action skipped (its workflow file differed from the default branch's, e.g. after a
-  pin bump) ended green with nothing done; dante now comments on the PR that a comment runs it again.
-
 ## [0.4.0] - 2026-12-27
 
 ### Upgrade notes
