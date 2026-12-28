@@ -201,7 +201,7 @@ jobs:
         run: |
           ops="$RUNNER_TEMP/dante-plugin/skills/gh-collab/scripts/gh_ops.py"
           f="$RUNNER_TEMP/dante-post-capped.md"
-          printf 'run cap reached (`max_runs_per_issue: %s`). Comment `more` for %s more runs; without it dante stays stopped and the branch is left for a human.\n' "$MAX_RUNS" "$MAX_RUNS" > "$f"
+          echo "run cap reached (max_runs_per_issue: $MAX_RUNS). Comment **more** for $MAX_RUNS more runs; without it dante stays stopped and the branch is left for a human." > "$f"
           python3 -I "$ops" post --repo "$GITHUB_REPOSITORY" --issue "$DANTE_ID" --kind capped --id "$DANTE_ID" --body-file "$f"
           python3 -I "$ops" label --repo "$GITHUB_REPOSITORY" --issue "$DANTE_ID" --stage needs-input
 
